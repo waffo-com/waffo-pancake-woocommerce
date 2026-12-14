@@ -61,6 +61,13 @@ jobs:
           fi
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
+      - name: Set up PHP for the locked test dependencies
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          tools: composer:2.10.3
+          coverage: none
+
       - name: Run unit tests
         run: |
           composer install --no-interaction --no-progress --prefer-dist
