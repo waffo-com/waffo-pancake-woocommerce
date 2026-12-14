@@ -5,8 +5,13 @@
 	const { decodeEntities } = window.wp.htmlEntities;
 
 	const title = decodeEntities( settings.title || 'Waffo Pancake' );
+	const description = decodeEntities( settings.description || '' );
 	const Content = function () {
-		return createElement( 'div', null, decodeEntities( settings.description || '' ) );
+		const message = window.wp.data.useSelect( ( select ) => {
+			const cart = select( 'wc/store/cart' ).getCartData();
+			return cart.extensions?.waffo_pancake?.message;
+		}, [] );
+		return createElement( 'div', { role: 'status' }, message || description );
 	};
 
 	window.wc.wcBlocksRegistry.registerPaymentMethod( {
@@ -14,7 +19,7 @@
 		label: createElement( 'span', null, title ),
 		ariaLabel: title,
 		content: createElement( Content ),
-		edit: createElement( Content ),
+		edit: createElement( 'div', null, description ),
 		canMakePayment: function () {
 			return true;
 		},

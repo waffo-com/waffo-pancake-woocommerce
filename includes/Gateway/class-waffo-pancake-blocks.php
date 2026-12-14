@@ -17,6 +17,19 @@ class Waffo_Pancake_Blocks extends AbstractPaymentMethodType
 {
     protected $name = 'waffo_pancake';
 
+    public static function register_cart_data(): void
+    {
+        woocommerce_store_api_register_endpoint_data([
+            'endpoint'        => 'cart',
+            'namespace'       => 'waffo_pancake',
+            'data_callback'   => static fn () => ['message' => Checkout_Product::cart_message()],
+            'schema_callback' => static fn () => [
+                'message' => ['type' => 'string', 'readonly' => true, 'context' => ['view']],
+            ],
+            'schema_type'     => ARRAY_A,
+        ]);
+    }
+
     public function initialize(): void
     {
         $settings = get_option('woocommerce_waffo_pancake_settings', []);
@@ -33,7 +46,7 @@ class Waffo_Pancake_Blocks extends AbstractPaymentMethodType
         wp_register_script(
             'waffo-pancake-blocks',
             plugins_url('assets/js/blocks.js', WAFFO_PANCAKE_WC_PLUGIN_FILE),
-            ['wc-blocks-registry', 'wc-settings', 'wp-element', 'wp-html-entities'],
+            ['wc-blocks-registry', 'wc-settings', 'wp-element', 'wp-html-entities', 'wp-data', 'wc-blocks-data-store'],
             WAFFO_PANCAKE_WC_VERSION,
             true
         );

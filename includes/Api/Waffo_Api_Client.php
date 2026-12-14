@@ -45,7 +45,11 @@ class Waffo_Api_Client
     public function create_checkout_session(array $payload): array
     {
         $response = $this->post('/v1/actions/checkout/create-session', $payload);
-        return $response['data'];
+        $session = $response['data'] ?? null;
+        if (empty($session['sessionId']) || empty($session['checkoutUrl'])) {
+            throw new Waffo_Api_Exception('Missing Waffo checkout session.');
+        }
+        return $session;
     }
 
     /**
@@ -82,7 +86,12 @@ class Waffo_Api_Client
 
         $response = $this->post('/v1/actions/refund-ticket/create-ticket', $payload);
 
-        return $response['data'];
+        $ticket = $response['data']['ticket'] ?? null;
+        if (empty($ticket['id']) || empty($ticket['status'])) {
+            throw new Waffo_Api_Exception('Refund confirmation is missing. Check the Waffo Dashboard before retrying.');
+        }
+
+        return $ticket;
     }
 
     /**

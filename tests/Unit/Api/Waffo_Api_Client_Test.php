@@ -216,18 +216,18 @@ class Waffo_Api_Client_Test extends TestCase
                         && !array_key_exists('refundTicketMerchantExternalId', $decoded);
                 })
             )
-            ->andReturn(['response' => ['code' => 200], 'body' => '{"data":{"ticketId":"RFT_1","status":"pending"}}']);
+            ->andReturn(['response' => ['code' => 200], 'body' => '{"data":{"ticket":{"id":"TKT_1","status":"processing"}}}']);
 
         \WP_Mock::userFunction('is_wp_error')->andReturn(false);
         \WP_Mock::userFunction('wp_remote_retrieve_response_code')->andReturn(200);
-        \WP_Mock::userFunction('wp_remote_retrieve_body')->andReturn('{"data":{"ticketId":"RFT_1","status":"pending"}}');
+        \WP_Mock::userFunction('wp_remote_retrieve_body')->andReturn('{"data":{"ticket":{"id":"TKT_1","status":"processing"}}}');
 
         $client = $this->make_client();
 
         $result = $client->create_refund_ticket('PAY_1', '10.00', 'USD', 'Customer requested refund');
 
-        $this->assertSame('RFT_1', $result['ticketId']);
-        $this->assertSame('pending', $result['status']);
+        $this->assertSame('TKT_1', $result['id']);
+        $this->assertSame('processing', $result['status']);
     }
 
     public function test_create_refund_ticket_sends_merchant_ref_when_given(): void
@@ -244,15 +244,15 @@ class Waffo_Api_Client_Test extends TestCase
                     return $decoded['refundTicketMerchantExternalId'] === 'wc_42_abc';
                 })
             )
-            ->andReturn(['response' => ['code' => 200], 'body' => '{"data":{"ticketId":"RFT_1","status":"pending"}}']);
+            ->andReturn(['response' => ['code' => 200], 'body' => '{"data":{"ticket":{"id":"TKT_1","status":"processing"}}}']);
 
         \WP_Mock::userFunction('is_wp_error')->andReturn(false);
         \WP_Mock::userFunction('wp_remote_retrieve_response_code')->andReturn(200);
-        \WP_Mock::userFunction('wp_remote_retrieve_body')->andReturn('{"data":{"ticketId":"RFT_1","status":"pending"}}');
+        \WP_Mock::userFunction('wp_remote_retrieve_body')->andReturn('{"data":{"ticket":{"id":"TKT_1","status":"processing"}}}');
 
         $result = $this->make_client()->create_refund_ticket('PAY_1', '10.00', 'USD', 'reason', 'wc_42_abc');
 
-        $this->assertSame('RFT_1', $result['ticketId']);
+        $this->assertSame('TKT_1', $result['id']);
     }
 
     public function test_find_onetime_order_by_external_id_queries_by_store_and_ref(): void

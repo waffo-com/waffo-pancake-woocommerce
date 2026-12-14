@@ -109,19 +109,42 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
         ];
     }
 
+    public function get_description(): string
+    {
+        $message = is_checkout() && !is_checkout_pay_page() ? Checkout_Product::cart_message() : '';
+        return $message !== '' ? $message : parent::get_description();
+    }
+
+    public function validate_fields(): bool
+    {
+        $message = is_checkout_pay_page() ? '' : Checkout_Product::cart_message();
+        if ($message !== '') {
+            wc_add_notice($message, 'error');
+            return false;
+        }
+        return true;
+    }
+
     public function process_payment($order_id): array
     {
         $order = wc_get_order($order_id);
         if (!$order) {
             wc_add_notice('Order not found.', 'error');
-            return ['result' => 'fail'];
+            return ['result' => 'failure'];
         }
 
         try {
+            $product = Checkout_Product::from_order($order);
+            if ($product instanceof \WP_Error) {
+                wc_add_notice($product->get_error_message(), 'error');
+                return ['result' => 'failure'];
+            }
+
             $client = $this->build_api_client();
 
             $session = $client->create_checkout_session([
-                'productId'               => $this->resolve_waffo_product_id($order),
+                'productId'               => $product->id,
+                'allowPromotionCodes'     => false,
                 'currency'                => $order->get_currency(),
                 'orderMerchantExternalId' => (string) $order_id,
                 'buyerEmail'              => $order->get_billing_email(),
@@ -149,13 +172,13 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
                 $e->getErrorCode() ?? 'n/a'
             ));
             wc_add_notice('Payment could not be started. Please try again or contact the store.', 'error');
-            return ['result' => 'fail'];
+            return ['result' => 'failure'];
         } catch (\Throwable $e) {
             // 纵深防御：捕获任何未预期的本地/运行时错误（例如未来新增的校验类型），
             // 避免绕过上面的Waffo_Api_Exception catch导致未捕获异常直达买家浏览器。
             $this->log_payment_error($order_id, $e->getMessage());
             wc_add_notice('Payment could not be started. Please try again or contact the store.', 'error');
-            return ['result' => 'fail'];
+            return ['result' => 'failure'];
         }
     }
 
@@ -182,23 +205,6 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
         // 后台的Environment选项只用于选择webhook验签公钥（见Waffo_Webhook_Public_Keys）。
         // 构造逻辑收敛在Waffo_Settings，webhook控制器与Cron调度器复用同一份。
         return \WaffoPancake\Waffo_Settings::make_api_client();
-    }
-
-    private function resolve_waffo_product_id(\WC_Order $order): string
-    {
-        // 方案已定案（2026-08-28）：商品自定义字段_waffo_product_id，商户在商品编辑页手动填写
-        // （见Task 6.5的商品编辑页UI实现）。参照Paddle/Lemon Squeezy等MoR类插件的业界惯例。
-        foreach ($order->get_items() as $item) {
-            $product = $item->get_product();
-            if ($product) {
-                $waffo_product_id = $product->get_meta('_waffo_product_id');
-                if ($waffo_product_id) {
-                    return $waffo_product_id;
-                }
-            }
-        }
-
-        throw new \WaffoPancake\Api\Waffo_Api_Exception('No Waffo product mapping found for this order. Configure "_waffo_product_id" on the product (variable/variation products are not yet supported).');
     }
 
     /**
@@ -244,7 +250,7 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
 
             $order->add_order_note(sprintf(
                 'Waffo refund ticket %s submitted (status: %s). The refund is recorded in WooCommerce now; if Waffo later reports it failed, this refund record will be removed automatically. Check the Waffo Dashboard for the final result.',
-                $ticket['ticketId'],
+                $ticket['id'],
                 $ticket['status']
             ));
 

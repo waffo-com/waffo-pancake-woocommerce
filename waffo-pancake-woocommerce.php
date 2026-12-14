@@ -38,6 +38,11 @@ add_action('before_woocommerce_init', function () {
     }
 });
 
+add_action('woocommerce_blocks_loaded', function () {
+    require_once WAFFO_PANCAKE_WC_PLUGIN_DIR . 'includes/Gateway/class-waffo-pancake-blocks.php';
+    \WaffoPancake\Gateway\Waffo_Pancake_Blocks::register_cart_data();
+});
+
 // 区块结账页的支付方式注册
 add_action('woocommerce_blocks_payment_method_type_registration', function ($registry) {
     require_once WAFFO_PANCAKE_WC_PLUGIN_DIR . 'includes/Gateway/class-waffo-pancake-blocks.php';
