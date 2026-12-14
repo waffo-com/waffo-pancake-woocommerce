@@ -4,6 +4,7 @@
 namespace WaffoPancake\Gateway;
 
 use Automattic\WooCommerce\Blocks\Payments\Integrations\AbstractPaymentMethodType;
+use WaffoPancake\Subscription\Subscription_Checkout;
 
 if (!defined('ABSPATH')) {
     exit;
@@ -59,7 +60,7 @@ class Waffo_Pancake_Blocks extends AbstractPaymentMethodType
         return [
             'title'       => $this->settings['title'] ?? 'Waffo Pancake',
             'description' => $this->settings['description'] ?? 'Pay securely via Waffo Pancake.',
-            'supports'    => ['products'],
+            'supports'    => array_merge(['products'], Subscription_Checkout::features()),
         ];
     }
 }

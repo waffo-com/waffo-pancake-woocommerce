@@ -4,6 +4,8 @@
 // 插件入口手动require_once、不能走Composer autoload，命名差异是有意为之。
 namespace WaffoPancake\Gateway;
 
+use WaffoPancake\Subscription\Subscription_Checkout;
+
 if (!defined('ABSPATH')) {
     exit;
 }
@@ -42,7 +44,7 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
         $this->method_title       = 'Waffo Pancake';
         $this->method_description = 'Accept payments via Waffo Pancake hosted checkout.';
         $this->has_fields         = false;
-        $this->supports           = ['products', 'refunds'];
+        $this->supports           = array_merge(['products', 'refunds'], Subscription_Checkout::features());
 
         $this->init_form_fields();
         $this->init_settings();
@@ -107,6 +109,16 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
                 'default' => 'no',
             ],
         ];
+
+        if (Subscription_Checkout::installed()) {
+            $this->form_fields['subscriptions'] = [
+                'title' => __('WooCommerce Subscriptions', 'waffo-pancake-for-woocommerce'),
+                'type' => 'checkbox',
+                'label' => __('Enable fixed-price subscriptions billed by Pancake', 'waffo-pancake-for-woocommerce'),
+                'description' => __('Register the subscription webhooks first. Disabling new sign-ups does not cancel existing subscriptions.', 'waffo-pancake-for-woocommerce'),
+                'default' => 'no',
+            ];
+        }
     }
 
     public function get_description(): string
@@ -140,9 +152,15 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
                 return ['result' => 'failure'];
             }
 
-            $client = $this->build_api_client();
+            $subscription_id = $product->period !== null ? Subscription_Checkout::for_order($order, $product->period) : null;
+            if ($subscription_id instanceof \WP_Error) {
+                wc_add_notice($subscription_id->get_error_message(), 'error');
+                return ['result' => 'failure'];
+            }
 
-            $session = $client->create_checkout_session([
+            $client = $this->build_api_client();
+            $client->verify_product($product->id, \WaffoPancake\Waffo_Settings::store_id(), $product->period);
+            $payload = [
                 'productId'               => $product->id,
                 'allowPromotionCodes'     => false,
                 'currency'                => $order->get_currency(),
@@ -154,10 +172,18 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
                     'taxIncluded' => true,
                     'taxCategory' => $this->get_option('waffo_tax_category', 'digital_goods'),
                 ],
-            ]);
-
-            $order->update_status('on-hold', 'Awaiting Waffo Pancake payment confirmation.');
+            ];
+            if ($subscription_id) {
+                $payload['withTrial'] = false;
+                $payload['metadata'] = ['wooCheckout' => wp_generate_uuid4()];
+            }
+            $session = $client->create_checkout_session($payload);
+            if ($subscription_id) {
+                $order->update_meta_data(Subscription_Checkout::SUBSCRIPTION, $subscription_id);
+                $order->update_meta_data(Subscription_Checkout::REFERENCE, $payload['metadata']['wooCheckout']);
+            }
             $order->update_meta_data('_waffo_checkout_session_id', $session['sessionId']);
+            $order->set_status('on-hold', 'Awaiting Waffo Pancake payment confirmation.');
             $order->save();
 
             return [
@@ -171,7 +197,10 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
                 $e->getStatusCode(),
                 $e->getErrorCode() ?? 'n/a'
             ));
-            wc_add_notice('Payment could not be started. Please try again or contact the store.', 'error');
+            $notice = $e->getErrorCode() === 'product_mismatch'
+                ? __('This product is not available through Waffo Pancake. Choose another payment method or contact the store.', 'waffo-pancake-for-woocommerce')
+                : __('Payment could not be started. Please try again or contact the store.', 'waffo-pancake-for-woocommerce');
+            wc_add_notice($notice, 'error');
             return ['result' => 'failure'];
         } catch (\Throwable $e) {
             // 纵深防御：捕获任何未预期的本地/运行时错误（例如未来新增的校验类型），

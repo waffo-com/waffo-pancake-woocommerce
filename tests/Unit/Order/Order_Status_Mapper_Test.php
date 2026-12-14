@@ -21,9 +21,11 @@ class Order_Status_Mapper_Test extends TestCase
         $this->assertSame('cancelled', Order_Status_Mapper::for_event('subscription.canceled'));
     }
 
-    public function test_subscription_payment_succeeded_maps_to_active(): void
+    public function test_subscription_charge_does_not_decide_lifecycle(): void
     {
-        $this->assertSame('active', Order_Status_Mapper::for_event('subscription.payment_succeeded'));
+        $this->assertNull(Order_Status_Mapper::for_event('subscription.payment_succeeded'));
+        $this->assertSame('active', Order_Status_Mapper::for_event('subscription.renewed'));
+        $this->assertSame('active', Order_Status_Mapper::for_event('subscription.recovered'));
     }
 
     public function test_subscription_canceling_maps_to_pending_cancel(): void

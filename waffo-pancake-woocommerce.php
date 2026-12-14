@@ -66,6 +66,8 @@ add_action('plugins_loaded', function () {
 
     \WaffoPancake\Product\Waffo_Product_Fields::register();
 
+    \WaffoPancake\Subscription\Subscription_Cancellation::register();
+
     // 给本网关的WC退款记录打标识，refund.failed 时据此撤销（见 Waffo_Order_Sync::roll_back_refund）
     add_action('woocommerce_create_refund', [\WaffoPancake\Gateway\WC_Gateway_Waffo_Pancake::class, 'tag_refund'], 10, 2);
 

@@ -1,17 +1,20 @@
 <?php
 namespace WaffoPancake\Gateway;
 
+use WaffoPancake\Subscription\Subscription_Checkout;
+
 /** A Pancake session has one product and one server-calculated total. */
 final class Checkout_Product
 {
-    private function __construct(public readonly string $id)
+    private function __construct(public readonly string $id, public readonly ?string $period)
     {
     }
 
     public static function from_order(\WC_Order $order): self|\WP_Error
     {
         $items = $order->get_items();
-        return self::resolve(count($items), count($items) === 1 ? reset($items)->get_product() : null);
+        $item = count($items) === 1 ? reset($items) : null;
+        return self::resolve(count($items), $item?->get_product(), (int) $item?->get_quantity());
     }
 
     public static function cart_message(): string
@@ -21,11 +24,12 @@ final class Checkout_Product
             return '';
         }
 
-        $result = self::resolve(count($items), reset($items)['data'] ?? null);
+        $item = reset($items);
+        $result = self::resolve(count($items), $item['data'], (int) $item['quantity']);
         return $result instanceof \WP_Error ? $result->get_error_message() : '';
     }
 
-    public static function resolve(int $lines, $product): self|\WP_Error
+    public static function resolve(int $lines, $product, int $quantity): self|\WP_Error
     {
         if ($lines !== 1) {
             return new \WP_Error('waffo_cart_size', __(
@@ -34,7 +38,7 @@ final class Checkout_Product
             ));
         }
 
-        if (!$product || !$product->is_type('simple')) {
+        if (!$product || !$product->is_type(['simple', 'subscription'])) {
             return new \WP_Error('waffo_product_type', __(
                 'Waffo Pancake cannot process this product type. Choose another payment method or contact the store.',
                 'waffo-pancake-for-woocommerce'
@@ -49,6 +53,7 @@ final class Checkout_Product
             ));
         }
 
-        return new self($id);
+        $period = $product->is_type('subscription') ? Subscription_Checkout::product_period($product, $quantity) : null;
+        return $period instanceof \WP_Error ? $period : new self($id, $period);
     }
 }

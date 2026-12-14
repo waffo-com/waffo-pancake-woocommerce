@@ -2,8 +2,8 @@
 
 WooCommerce payment gateway for [Waffo Pancake](https://pancake.waffo.ai), the
 Merchant of Record for software and digital products. Buyers are redirected to
-the Waffo hosted checkout; order state is driven by signed webhooks, with a
-polling fallback.
+the Waffo hosted checkout. Signed webhooks update orders. A polling fallback
+is available for one-time payments.
 
 ## Installation
 
@@ -15,18 +15,18 @@ polling fallback.
 
 For a manual installation, download the ZIP from the WordPress.org page and upload it under **Plugins → Add New Plugin → Upload Plugin**. GitHub's source archives omit the Composer autoloader.
 
-## Supported in this version
+## Supported in the WordPress.org release (0.1.2)
 
 - ✅ One-time payments for one linked simple product per checkout. Check out different products separately.
 - ✅ Both the block-based Checkout (WooCommerce default since 8.3) and the classic shortcode checkout
 - ✅ HPOS (High-Performance Order Storage)
 - ✅ Refunds initiated from the WooCommerce order screen
-- ❌ Subscriptions / recurring billing (planned; subscription webhooks are only logged as order notes)
+- Subscriptions are under development on this branch. See [subscription testing](#subscription-testing).
 - ❌ Variable products (one WooCommerce product maps to one Waffo Product ID)
 
-> ⚠️ **Refunds:** clicking Refund in WooCommerce submits a refund request to
+> **Refunds.** Clicking Refund in WooCommerce submits a refund request to
 > Waffo, which is processed asynchronously. WooCommerce records the refund
-> immediately; if Waffo later sends `refund.failed`, the plugin removes that
+> immediately. If Waffo later sends `refund.failed`, the plugin removes that
 > refund record and restores the order status (since 0.1.1). Check the final
 > refund status in the Waffo Dashboard.
 
@@ -35,7 +35,7 @@ For a manual installation, download the ZIP from the WordPress.org page and uplo
 - `WC_Payment_Gateway` integration: settings page, checkout option, refunds
 - RSA-SHA256 request signing, webhook signature verification, `eventType`+`eventId` dedup
 - Webhook → order status mapping with a WP-Cron reconciler as fallback
-  (every 15 minutes, looks up unpaid orders by `orderMerchantExternalId`)
+  (every 15 minutes, looks up unpaid one-time orders by `orderMerchantExternalId`)
 
 ## Configuration
 
@@ -59,6 +59,18 @@ Subscribe at least to `order.completed`, `refund.succeeded` and `refund.failed`.
 Each WooCommerce product that uses this gateway needs its Waffo Product ID set
 in the product edit screen.
 
+## Subscription testing
+
+This branch adds optional support for [WooCommerce Subscriptions](https://woocommerce.com/products/woocommerce-subscriptions/). Keep sign-ups disabled until your staging store passes the steps below. Existing subscriptions continue to be billed by Pancake if you turn off new sign-ups.
+
+1. Install WooCommerce Subscriptions in an isolated staging store with an HTTPS checkout and webhook endpoint. Use the Pancake Test environment and a Test API key.
+2. Create one simple subscription and enter the ID of an active Pancake subscription in the same store. Match the currency and billing interval. Weekly, monthly, quarterly and yearly plans are supported. The initial total and recurring total must match. Use one unit with no trial, coupon, sign-up fee, scheduled end or synchronized billing date.
+3. In addition to the one-time and refund events, subscribe to `subscription.activated`, `subscription.payment_succeeded`, `subscription.renewed`, `subscription.past_due`, `subscription.recovered`, `subscription.canceling`, `subscription.uncanceled` and `subscription.canceled`. Subscription updates depend on delivery of these [webhooks](https://docs.waffo.ai/api-reference/webhooks).
+4. Under **WooCommerce → Settings → Payments → Waffo Pancake**, enable fixed-price subscriptions. Complete a test checkout and check the first transaction ID. Use [Test Mode](https://docs.waffo.ai/features/test-mode) to simulate a renewal, failure and recovery. Verify one WooCommerce order per charge. Cancel through WooCommerce and check the cancellation in Pancake.
+5. Check missed deliveries in the Pancake dashboard. Review the remote subscription before retrying a cancellation. Plan switches and changes to renewal amounts or dates are outside this integration.
+
+The gateway checks the linked product type and store before creating a session. For subscriptions it sends an opaque checkout reference in metadata, disables trials and hosted promotion codes and sends the Pancake subscription order ID when requesting cancellation. Pancake schedules the charges. WooCommerce records the payments and maintains subscription access.
+
 ## Requirements
 
 PHP 8.1+, WordPress with WooCommerce. Composer for development.
@@ -81,7 +93,15 @@ composer install
 vendor/bin/phpunit
 ```
 
-Design doc and implementation plan: [`docs/plans/`](./docs/plans).
+On a disposable WordPress installation with WooCommerce and this build active, run the following from the repository root. The scripts create fixture orders and suppress email. The subscription test requires the extension and uses simulated API responses.
+
+```bash
+wp eval-file tests/Integration/webhook-authorization.php --path=/path/to/wordpress
+wp eval-file tests/Integration/checkout.php --path=/path/to/wordpress
+wp eval-file tests/Integration/subscriptions.php --path=/path/to/wordpress
+```
+
+Design notes in [`docs/plans/`](./docs/plans).
 
 ## Related
 

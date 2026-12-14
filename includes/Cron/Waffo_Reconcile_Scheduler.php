@@ -125,6 +125,10 @@ class Waffo_Reconcile_Scheduler
             // 只对账真正发起过Waffo结账的订单（process_payment成功创建session后才会写这个meta）
             'meta_query'     => [
                 [
+                    'key'     => \WaffoPancake\Subscription\Subscription_Checkout::SUBSCRIPTION,
+                    'compare' => 'NOT EXISTS',
+                ],
+                [
                     'key'     => '_waffo_checkout_session_id',
                     'compare' => 'EXISTS',
                 ],

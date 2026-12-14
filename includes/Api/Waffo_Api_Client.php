@@ -52,6 +52,34 @@ class Waffo_Api_Client
         return $session;
     }
 
+    /** Prevent a mismatched product ID from turning a one-time purchase into recurring billing. */
+    public function verify_product(string $id, string $store, ?string $period): void
+    {
+        $selection = $period === null
+            ? 'onetimeProduct(id: $id) { id storeId status }'
+            : 'subscriptionProduct(id: $id) { id storeId status billingPeriod }';
+        $result = $this->post('/v1/graphql', [
+            'query'     => 'query CheckoutProduct($id: String!) { product: ' . $selection . ' }',
+            'variables' => ['id' => $id],
+        ]);
+        $product = $result['data']['product'] ?? [];
+        if (!empty($result['errors']) || $store === '' || ($product['storeId'] ?? '') !== $store
+            || ($product['id'] ?? '') !== $id || ($product['status'] ?? '') !== 'active'
+            || ($product['billingPeriod'] ?? null) !== $period
+        ) {
+            throw new Waffo_Api_Exception('Check the linked product, store, product type and billing period.', 200, 'product_mismatch');
+        }
+    }
+
+    public function cancel_subscription(string $id): void
+    {
+        $result = $this->post('/v1/actions/subscription-order/cancel-order', ['orderId' => $id]);
+        if (($result['data']['orderId'] ?? '') !== $id
+            || !in_array($result['data']['status'] ?? null, ['canceling', 'canceled', 'closed'], true)) {
+            throw new Waffo_Api_Exception('Pancake did not confirm cancellation.');
+        }
+    }
+
     /**
      * 为Customer Session Token预留，收银台前端鉴权场景，当前无调用方。
      * 插件当前设计走商户服务端直接创建checkout session拿hosted URL跳转，

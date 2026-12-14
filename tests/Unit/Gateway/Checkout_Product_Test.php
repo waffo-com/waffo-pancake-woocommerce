@@ -29,13 +29,13 @@ final class Checkout_Product_Test extends TestCase
     public function test_single_linked_simple_product(): void
     {
         $product = $this->product('simple', ' PROD_123 ');
-        self::assertSame('PROD_123', Checkout_Product::resolve(1, $product)->id);
+        self::assertSame('PROD_123', Checkout_Product::resolve(1, $product, 2)->id);
     }
 
     /** @dataProvider invalid_carts */
     public function test_invalid_cart_has_buyer_message(int $count, string $type, string $id, string $expected): void
     {
-        $result = Checkout_Product::resolve($count, $type === '' ? null : $this->product($type, $id));
+        $result = Checkout_Product::resolve($count, $type === '' ? null : $this->product($type, $id), 1);
         self::assertInstanceOf(\WP_Error::class, $result);
         self::assertSame($expected, $result->get_error_code());
         self::assertNotSame('', $result->get_error_message());

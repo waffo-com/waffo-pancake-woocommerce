@@ -1,6 +1,8 @@
 <?php
 namespace WaffoPancake\Order;
 
+use WaffoPancake\Subscription\Subscription_Checkout;
+use WaffoPancake\Subscription\Subscription_Sync;
 use WaffoPancake\Waffo_Settings;
 
 /**
@@ -54,7 +56,7 @@ class Waffo_Order_Sync
     public function mark_paid(string $wc_order_id, ?string $payment_id, string $source): bool
     {
         $order = $this->load($wc_order_id);
-        if ($order === null) {
+        if ($order === null || $order->get_meta(Subscription_Checkout::SUBSCRIPTION)) {
             return false;
         }
 
@@ -84,7 +86,7 @@ class Waffo_Order_Sync
     public function mark_canceled(string $wc_order_id, string $reason): bool
     {
         $order = $this->load($wc_order_id);
-        if ($order === null || !$order->has_status(self::AWAITING_PAYMENT_STATUSES)) {
+        if ($order === null || $order->get_meta(Subscription_Checkout::SUBSCRIPTION) || !$order->has_status(self::AWAITING_PAYMENT_STATUSES)) {
             return false;
         }
 
@@ -119,6 +121,12 @@ class Waffo_Order_Sync
                 return;
             }
 
+            if ($order->get_meta(Subscription_Checkout::SUBSCRIPTION)) {
+                $order = Subscription_Sync::refund_order($order, $data);
+                if (!$order) {
+                    return;
+                }
+            }
             $amount = (string) ($data['refundedAmount'] ?? $data['amount'] ?? '?');
             $order->add_order_note(sprintf(
                 'Waffo Pancake refund %s: %s %s (event %s).',
@@ -139,9 +147,13 @@ class Waffo_Order_Sync
         }
 
         if (str_starts_with($type, 'subscription.')) {
-            // 订阅生命周期尚未接入WC Subscriptions（见设计文档遗留项），先留痕不改状态
             $order = $this->load($wc_order_id);
-            if ($order !== null) {
+            if ($order && $order->get_meta(Subscription_Checkout::SUBSCRIPTION)) {
+                if (!Subscription_Checkout::installed()) {
+                    throw new \RuntimeException('WooCommerce Subscriptions must be active to process renewals.');
+                }
+                Subscription_Sync::apply($order, $event);
+            } elseif ($order !== null) {
                 $order->add_order_note(sprintf('Waffo Pancake subscription event received: %s', $type));
                 $order->save();
             }

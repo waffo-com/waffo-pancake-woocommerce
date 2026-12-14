@@ -1,0 +1,221 @@
+<?php
+namespace WaffoPancake\Subscription;
+
+use WaffoPancake\Money\Waffo_Money;
+use WaffoPancake\Order\Order_Status_Mapper;
+use WaffoPancake\Order\Waffo_Order_Sync;
+use WaffoPancake\Waffo_Settings;
+
+/** Receives only store-authorized events for a parent order created by this gateway. */
+final class Subscription_Sync
+{
+    public const REMOTE_ID = '_waffo_subscription_order_id';
+    public const STATUS = '_waffo_remote_subscription_status';
+    private const UPDATED = '_waffo_subscription_updated';
+    private const PERIOD_END = '_waffo_subscription_period_end';
+    private const PERIOD_ORDER = '_waffo_period_order_';
+
+    public static function apply(\WC_Order $parent, array $event): void
+    {
+        $data = $event['data'];
+        $reference = $parent->get_meta(Subscription_Checkout::REFERENCE);
+        if (!$reference || ($data['orderMetadata']['wooCheckout'] ?? '') !== $reference
+            || !is_string($data['orderId'] ?? null) || $data['orderId'] === '') {
+            return;
+        }
+
+        // Charge and lifecycle events can arrive concurrently in either order.
+        $key = 'waffo_subscription_lock_' . $parent->get_id();
+        $lease = (int) get_option($key, 0);
+        if ($lease && $lease < time()) {
+            delete_option($key);
+        }
+        if (!add_option($key, time() + 120, '', false)) {
+            throw new \RuntimeException('Subscription update in progress. Retry delivery.');
+        }
+        try {
+            self::sync(wc_get_order($parent->get_id()), $event);
+        } finally {
+            delete_option($key);
+        }
+    }
+
+    private static function sync(\WC_Order $parent, array $event): void
+    {
+        $data = $event['data'];
+        $type = $event['eventType'];
+        $is_charge = $type === 'subscription.payment_succeeded';
+        $status = Order_Status_Mapper::for_event($type);
+        if (!$is_charge && !$status) {
+            return;
+        }
+        $id = $parent->get_meta(Subscription_Checkout::SUBSCRIPTION);
+        $subscription = wcs_get_subscription($id);
+        if (!$subscription || $subscription->get_parent_id() !== $parent->get_id()
+            || $subscription->get_payment_method() !== Waffo_Settings::GATEWAY_ID) {
+            throw new \RuntimeException('Subscription is unavailable for its checkout order.');
+        }
+        $remote = $subscription->get_meta(self::REMOTE_ID);
+        if ($remote && $remote !== $data['orderId']) {
+            return;
+        }
+        if (!$remote) {
+            $subscription->update_meta_data(self::REMOTE_ID, $data['orderId']);
+            $subscription->save_meta_data();
+        }
+        if ($is_charge) {
+            self::record_payment($parent, $subscription, $data);
+            return;
+        }
+
+        $at = self::timestamp($event['timestamp'] ?? '');
+        if (!$at || $at < (int) $subscription->get_meta(self::UPDATED)
+            || $subscription->has_status(['cancelled', 'expired'])) {
+            return;
+        }
+        if ($status === 'active' && !empty($data['currentPeriodEnd'])) {
+            $end = strtotime($data['currentPeriodEnd'] . ' UTC');
+            if ($end && $end > time()) {
+                $subscription->update_meta_data(self::PERIOD_END, $end);
+            }
+        }
+        $subscription->update_meta_data(self::UPDATED, $at);
+        $subscription->update_meta_data(self::STATUS, $status);
+        $subscription->save_meta_data();
+        // Active access requires the signed charge too. Lifecycle messages never settle orders.
+        if ($status === 'active' && !$parent->get_date_paid()) {
+            return;
+        }
+        self::set_status($subscription, $status);
+        self::sync_next_date($subscription);
+    }
+
+    private static function timestamp(string $timestamp): int
+    {
+        if ($timestamp === '') {
+            return 0;
+        }
+        return (int) (new \DateTimeImmutable($timestamp))->format('Uv');
+    }
+
+    private static function sync_next_date(\WC_Subscription $subscription): void
+    {
+        $end = (int) $subscription->get_meta(self::PERIOD_END);
+        if ($subscription->has_status('active') && $end > time() && $subscription->get_time('next_payment') !== $end) {
+            $subscription->update_dates(['next_payment' => gmdate('Y-m-d H:i:s', $end)]);
+        }
+    }
+
+    private static function set_status(\WC_Subscription $subscription, string $status): void
+    {
+        if ($subscription->has_status($status)) {
+            return;
+        }
+        // WCS gates suspend/reactivate on merchant controls. Only an incoming Pancake
+        // notification can make these transitions; do not expose the controls to buyers.
+        $hook = 'woocommerce_can_subscription_be_updated_to_' . $status;
+        $allow = static function ($allowed, $target) use ($subscription, $status) {
+            if ($target !== $subscription) {
+                return $allowed;
+            }
+            return $allowed
+                || ($status === 'on-hold' && $target->has_status('active'))
+                || ($status === 'active' && $target->has_status(['on-hold', 'pending-cancel']));
+        };
+        add_filter($hook, $allow, 10, 2);
+        try {
+            $subscription->update_status($status, 'Waffo Pancake subscription updated.');
+        } finally {
+            remove_filter($hook, $allow);
+        }
+    }
+
+    private static function record_payment(\WC_Order $parent, \WC_Subscription $subscription, array $data): void
+    {
+        $period = $data['periodNumber'] ?? null;
+        $payment = $data['paymentId'] ?? null;
+        if (!is_int($period) || $period < 1 || !is_string($payment) || $payment === ''
+            || ($data['paymentStatus'] ?? '') !== 'succeeded') {
+            throw new \RuntimeException('Incomplete subscription payment.');
+        }
+        $currency = $subscription->get_currency();
+        $amount = $data['chargedAmount'] ?? $data['amount'] ?? '';
+        if (($data['currency'] ?? '') !== $currency || !is_numeric($amount)
+            || Waffo_Money::from_order_total($amount, $currency) !== Waffo_Money::from_order_total($subscription->get_total(), $currency)) {
+            throw new \RuntimeException('Subscription payment currency or total mismatch.');
+        }
+        if ($subscription->has_status(['cancelled', 'expired'])) {
+            $parent->add_order_note('A payment notification arrived after cancellation. Review the charge in Pancake.');
+            return;
+        }
+        $order = self::payment_order($parent, $subscription, $period);
+        $previous = $order->get_meta(Waffo_Order_Sync::META_PAYMENT_ID);
+        if ($previous && $previous !== $payment) {
+            throw new \RuntimeException('Another payment is already recorded for this period.');
+        }
+        if ($order->get_date_paid() || $order->has_status('refunded')) {
+            return;
+        }
+        if ($order->has_status('cancelled')) {
+            $order->add_order_note('A payment arrived after cancellation. Review the charge in Pancake.');
+            return;
+        }
+
+        $order->update_meta_data(Waffo_Order_Sync::META_PAYMENT_ID, $payment);
+        // A recovery charge can arrive before the recovered event. WCS tries to
+        // reactivate during payment_complete even though Pancake still reports a hold.
+        $allow_recovery = static fn ($allowed, $target) => $allowed
+            || ($target->get_id() === $subscription->get_id() && $target->has_status('on-hold'));
+        add_filter('woocommerce_can_subscription_be_updated_to_active', $allow_recovery, 10, 2);
+        try {
+            if (!$order->payment_complete($payment)) {
+                throw new \RuntimeException('WooCommerce could not record the subscription payment.');
+            }
+        } finally {
+            remove_filter('woocommerce_can_subscription_be_updated_to_active', $allow_recovery);
+        }
+        // WCS updates access and advances the schedule on payment_complete. Preserve a newer hold or cancellation.
+        $latest = wcs_get_subscription($subscription->get_id());
+        $status = $latest->get_meta(self::STATUS);
+        if (in_array($status, ['on-hold', 'pending-cancel'], true)) {
+            self::set_status($latest, $status);
+        }
+        self::sync_next_date($latest);
+    }
+
+    private static function payment_order(\WC_Order $parent, \WC_Subscription $subscription, int $period): \WC_Order
+    {
+        if ($period === 1) {
+            return $parent;
+        }
+        if (!$parent->get_date_paid()) {
+            throw new \RuntimeException('Initial payment still pending.');
+        }
+        $key = self::PERIOD_ORDER . $period;
+        $id = $parent->get_meta($key);
+        if ($id) {
+            return wc_get_order($id);
+        }
+        $renewal = wcs_create_renewal_order($subscription);
+        if (is_wp_error($renewal)) {
+            throw new \RuntimeException('Could not create a renewal order.');
+        }
+        $renewal->set_payment_method(Waffo_Settings::GATEWAY_ID);
+        $renewal->save();
+        $parent->update_meta_data($key, $renewal->get_id());
+        $parent->save_meta_data();
+        return $renewal;
+    }
+
+    public static function refund_order(\WC_Order $parent, array $data): ?\WC_Order
+    {
+        $period = $data['periodNumber'] ?? 0;
+        $id = $parent->get_meta(self::PERIOD_ORDER . $period);
+        $order = $period === 1 ? $parent : ($id ? wc_get_order($id) : null);
+        if (!$order || $order->get_payment_method() !== Waffo_Settings::GATEWAY_ID
+            || empty($data['paymentId']) || $order->get_meta(Waffo_Order_Sync::META_PAYMENT_ID) !== $data['paymentId']) {
+            return null;
+        }
+        return $order;
+    }
+}
