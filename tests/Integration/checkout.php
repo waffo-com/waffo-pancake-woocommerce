@@ -1,5 +1,5 @@
 <?php
-/** Run via wp eval-file on a disposable WooCommerce site, with or without WCS. */
+/** Run via wp eval-file on a disposable WooCommerce site, without external traffic. */
 use WaffoPancake\Gateway\WC_Gateway_Waffo_Pancake;
 use WaffoPancake\Order\Waffo_Order_Sync;
 use WaffoPancake\Waffo_Settings;
@@ -68,9 +68,14 @@ foreach ([[$a, $b], [$a, $c], [$c, $a], [$c]] as $products) {
     $check(!$requests && wc_get_order($id)->has_status('pending'), 'Order unchanged, no API requests');
     wc_clear_notices();
 }
+$wrong = $create([$b]);
+$check($gateway->process_payment($wrong)['result'] === 'failure', 'Mismatched remote product blocked');
+$check(empty($requests['/v1/actions/checkout/create-session']), 'Mismatch cannot start checkout');
+wc_clear_notices();
 $id = $create([$a], 2);
 $check($gateway->process_payment($id)['result'] === 'success', 'Two units of the same product');
 $session = $requests['/v1/actions/checkout/create-session'][0];
+$check($session['allowPromotionCodes'] === false, 'WooCommerce owns the checkout total');
 $check($session['productId'] === 'PROD_demo' && $session['priceSnapshot']['amount'] === '19.90', 'Order total preserved');
 $check(wc_get_order($id)->has_status('on-hold'), 'Awaiting payment');
 $sync = new Waffo_Order_Sync(static fn ($order_id) => wc_get_order($order_id));

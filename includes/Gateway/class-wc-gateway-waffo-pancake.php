@@ -114,8 +114,8 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
             $this->form_fields['subscriptions'] = [
                 'title' => __('WooCommerce Subscriptions', 'waffo-pancake-for-woocommerce'),
                 'type' => 'checkbox',
-                'label' => __('Enable fixed-price subscriptions billed by Pancake', 'waffo-pancake-for-woocommerce'),
-                'description' => __('Register the subscription webhooks first. Disabling new sign-ups does not cancel existing subscriptions.', 'waffo-pancake-for-woocommerce'),
+                'label' => __('Enable fixed-price subscriptions billed by Pancake (beta)', 'waffo-pancake-for-woocommerce'),
+                'description' => __('Requires WooCommerce Subscriptions. Set up subscription webhooks and test renewal and cancellation in Test mode first. Disabling new sign-ups does not cancel existing subscriptions.', 'waffo-pancake-for-woocommerce'),
                 'default' => 'no',
             ];
         }

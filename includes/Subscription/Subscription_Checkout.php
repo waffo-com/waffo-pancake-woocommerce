@@ -77,7 +77,9 @@ final class Subscription_Checkout
 
     private static function matches_signup(\WC_Order $order, \WC_Subscription $subscription, string $period): bool
     {
-        return $subscription->has_status('pending')
+        return $order->get_payment_method() === Waffo_Settings::GATEWAY_ID
+            && $subscription->get_payment_method() === Waffo_Settings::GATEWAY_ID
+            && $subscription->has_status('pending')
             && !$subscription->is_manual()
             && !$order->get_coupon_codes()
             && $subscription->get_currency() === $order->get_currency()
