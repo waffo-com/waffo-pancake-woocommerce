@@ -10,12 +10,12 @@ is available for one-time payments.
 1. Install and activate WooCommerce.
 2. In WordPress, go to **Plugins → Add New Plugin** and search for **Waffo Pancake**.
 3. Find [Waffo Pancake for WooCommerce](https://wordpress.org/plugins/waffo-pancake-for-woocommerce/), click **Install Now**, then **Activate**.
-4. Follow the [official setup guide](https://wordpress.org/plugins/waffo-pancake-for-woocommerce/#installation) to configure payments, register the webhook and link your products.
+4. Follow the [official setup guide](https://wordpress.org/plugins/waffo-pancake-for-woocommerce/#installation) to configure payments, check automatic webhook setup and link your products.
 5. Complete a [test payment](https://docs.waffo.ai/features/test-mode) and check the order in WooCommerce before switching to production.
 
 For a manual installation, download the ZIP from the WordPress.org page and upload it under **Plugins → Add New Plugin → Upload Plugin**. GitHub's source archives omit the Composer autoloader.
 
-## Supported in 0.1.5
+## Supported in 0.1.6
 
 - One linked simple product per order, including multiple units. Check out different products separately.
 - Classic and block checkout, WooCommerce discounts and High-Performance Order Storage (HPOS).
@@ -30,9 +30,9 @@ For one-time purchases, link each simple product to an active one-time product i
 > A failed line-item refund restores the remaining downloads and original expiry. A full refund of the latest subscription payment only ends pending-cancel access after confirmation.
 > Wait for the previous refund to finish and check the final result in the Waffo Dashboard.
 
-## Upgrading to 0.1.5
+## Upgrading to 0.1.6
 
-Add `checkout.expired` to your existing Pancake webhook to close unpaid checkouts. Buyers can then start a new order. Check the order notes if a payment arrives after cancellation or the amount, currency or checkout reference differs. Review any older failed refunds manually. Download snapshots are taken when a new refund is submitted.
+Enabled stores get a background webhook check on upgrade. For a single active HTTP destination matching the WordPress REST URL, store and environment, the plugin adds missing events including `checkout.expired`. Other events, destinations and secrets stay unchanged. A copied site cannot register a new URL on upgrade. If there is no match, review the address and save the gateway settings to register it.
 
 ## What it does
 
@@ -52,14 +52,14 @@ WooCommerce → Settings → Payments → Waffo Pancake:
 | Store ID | Waffo Dashboard → store settings (`STO_xxx`). Required for webhook authorization and the reconciliation job. |
 | Waffo Tax Category | Tax category sent in `priceSnapshot`; prices are assumed tax-inclusive. |
 
-Then register the webhook in Waffo Dashboard → Settings → Webhooks, channel
-`http`, URL:
+### Webhook setup
 
-```
-https://your-store.example/wp-json/waffo-pancake/v1/webhook
-```
+On your public HTTPS site, enable the gateway, leave **Automatic webhooks** selected and save. The plugin checks the configured store using the merchant API key and registers the site's callback if needed. [Webhook creation](https://docs.waffo.ai/api-reference/endpoints/webhooks/add-webhook) and [updates](https://docs.waffo.ai/api-reference/endpoints/webhooks/update-webhook) require an owner or admin API key. Production setup requires a WordPress production site.
 
-Subscribe at least to `checkout.expired`, `order.completed`, `refund.succeeded` and `refund.failed`.
+Refresh the payment settings after WP-Cron runs. **Webhook setup** shows the result, callback URL and required events. Test delivery with a test purchase. If the key lacks permission or the existing endpoint is paused or ambiguous, check **Waffo Dashboard → Settings → Webhooks**. Choose HTTP and the matching environment, then copy the exact displayed URL. For manual setup, select `order.completed`, `checkout.expired`, `refund.succeeded` and `refund.failed`.
+
+Saving the settings runs another check. Turning off automatic setup or disabling the gateway leaves remote subscriptions unchanged.
+
 Each WooCommerce product that uses this gateway needs its Waffo Product ID set
 in the product edit screen.
 
@@ -69,7 +69,7 @@ Keep production sign-ups disabled until you test on an isolated store. Turning o
 
 1. Install [WooCommerce Subscriptions](https://woocommerce.com/products/woocommerce-subscriptions/) on an isolated test store with HTTPS checkout and a webhook endpoint. Use the Pancake Test environment and a Test API key. The extension must allow automatic renewals. A copy of a live store can be locked to manual renewals.
 2. Create one simple subscription and enter the ID of an active Pancake subscription in the same store. Match the currency and billing interval. Weekly, monthly, quarterly and yearly plans are supported. The initial total and recurring total must match. Use one unit with no trial, coupon, sign-up fee, scheduled end or synchronized billing date.
-3. In addition to the one-time and refund events, subscribe to `subscription.activated`, `subscription.payment_succeeded`, `subscription.renewed`, `subscription.past_due`, `subscription.recovered`, `subscription.canceling`, `subscription.uncanceled` and `subscription.canceled`. Subscription updates depend on delivery of these [webhooks](https://docs.waffo.ai/api-reference/webhooks).
+3. Enabling sign-ups adds the subscription events automatically. If configuring manually, also subscribe to `subscription.activated`, `subscription.payment_succeeded`, `subscription.renewed`, `subscription.past_due`, `subscription.recovered`, `subscription.canceling`, `subscription.uncanceled` and `subscription.canceled`. Subscription updates depend on delivery of these [webhooks](https://docs.waffo.ai/api-reference/webhooks).
 4. Under **WooCommerce → Settings → Payments → Waffo Pancake**, enable fixed-price subscriptions. Complete a test checkout and check the first transaction ID. Use [Test Mode](https://docs.waffo.ai/features/test-mode) to simulate a renewal, failure and recovery. Verify one WooCommerce order per charge. Cancel through WooCommerce and check the cancellation in Pancake.
 5. Check missed deliveries in the Pancake dashboard. Review the remote subscription before retrying a cancellation. Plan switches and changes to renewal amounts or dates are outside this integration.
 
@@ -85,7 +85,7 @@ Merging into `main` does not publish a release. To publish a tested revision:
 
 1. Update the plugin header, `WAFFO_PANCAKE_WC_VERSION`, the stable tag and the changelog in `readme.txt`.
 2. Run [Publish to WordPress.org](https://github.com/waffo-com/waffo-pancake-woocommerce/actions/workflows/publish-wordpress.yml) on `main` with the version and **dry run** selected. Review the SVN changes.
-3. Push the matching Git tag (for example, `v0.1.5`). The workflow checks the version, runs PHPUnit and the WooCommerce integration suites, builds with production dependencies, publishes to SVN and verifies the tagged files.
+3. Push the matching Git tag (for example, `v0.1.6`). The workflow checks the version, runs PHPUnit and the WooCommerce integration suites, builds with production dependencies, publishes to SVN and verifies the tagged files.
 4. Verify the public listing and downloadable ZIP. A GitHub Release and its ZIP attachment are separate from the WordPress.org workflow.
 
 For screenshots, icons and listing text only, update `.wordpress-org/` and `readme.txt` on `main`, then run [Update WordPress.org listing](https://github.com/waffo-com/waffo-pancake-woocommerce/actions/workflows/update-wordpress-listing.yml) for the existing stable version.
@@ -103,6 +103,7 @@ On a disposable WordPress installation with WooCommerce and this build active, r
 
 ```bash
 wp eval-file tests/Integration/reconciliation.php --path=/path/to/wordpress
+wp eval-file tests/Integration/webhook-setup.php --path=/path/to/wordpress
 wp eval-file tests/Integration/webhook-authorization.php --path=/path/to/wordpress
 wp eval-file tests/Integration/checkout.php --path=/path/to/wordpress
 wp eval-file tests/Integration/subscriptions.php --path=/path/to/wordpress

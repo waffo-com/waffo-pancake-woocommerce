@@ -99,6 +99,13 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
                 'type'        => 'text',
                 'description' => 'Your Waffo Store ID (STO_xxx), shown in Waffo Dashboard → store settings. Required to authorize incoming webhooks and recover orders when a webhook is missed.',
             ],
+            'auto_webhook' => [
+                'title' => __('Automatic webhooks', 'waffo-pancake-for-woocommerce'),
+                'type' => 'checkbox',
+                'label' => __('Register this store’s HTTPS callback and add missing events when I save settings.', 'waffo-pancake-for-woocommerce'),
+                'description' => __('Uses the merchant API key. Existing events stay subscribed. Turning this off leaves the remote webhook unchanged.', 'waffo-pancake-for-woocommerce'),
+                'default' => 'yes',
+            ],
             'waffo_tax_category' => [
                 'title'       => 'Waffo Tax Category',
                 'type'        => 'text',
@@ -118,10 +125,17 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
                 'title' => __('WooCommerce Subscriptions', 'waffo-pancake-for-woocommerce'),
                 'type' => 'checkbox',
                 'label' => __('Enable fixed-price subscriptions billed by Pancake (beta)', 'waffo-pancake-for-woocommerce'),
-                'description' => __('Requires WooCommerce Subscriptions. Set up subscription webhooks and test renewal and cancellation in Test mode first. Disabling new sign-ups does not cancel existing subscriptions.', 'waffo-pancake-for-woocommerce'),
+                'description' => __('Requires WooCommerce Subscriptions. Confirm subscription webhooks and test renewal and cancellation in Test mode first. Disabling new sign-ups does not cancel existing subscriptions.', 'waffo-pancake-for-woocommerce'),
                 'default' => 'no',
             ];
         }
+    }
+
+    public function admin_options()
+    {
+        parent::admin_options();
+        echo '<h3>' . esc_html__('Webhook setup', 'waffo-pancake-for-woocommerce') . '</h3><p>'
+            . wp_kses_post(\WaffoPancake\Webhook\Webhook_Setup_Notice::description()) . '</p>';
     }
 
     public function get_description(): string

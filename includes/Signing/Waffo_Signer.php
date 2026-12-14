@@ -38,7 +38,7 @@ class Waffo_Signer
         if ($private_key === false) {
             // status_code默认值0：这是本地校验失败，请求从未到达Waffo服务端，
             // 与Waffo_Api_Exception其余用法中"网络层错误"的status_code=0档位语义一致。
-            throw new Waffo_Api_Exception('Invalid RSA private key');
+            throw new Waffo_Api_Exception('Invalid RSA private key', 0, 'invalid_key');
         }
 
         if (openssl_sign($canonical, $signature, $private_key, OPENSSL_ALGO_SHA256) === false) {

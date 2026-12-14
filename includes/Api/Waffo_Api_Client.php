@@ -19,7 +19,7 @@ class Waffo_Api_Client
         $this->clock = $clock ?? fn () => (int) round(microtime(true) * 1000);
     }
 
-    public function post(string $path, array $body, ?string $idempotency_key = null): array
+    public function post(string $path, array $body, ?string $idempotency_key = null, ?string $expected_mode = null): array
     {
         $body_json = wp_json_encode($body);
 
@@ -32,7 +32,7 @@ class Waffo_Api_Client
             'headers' => $headers,
             'body'    => $body_json,
             'timeout' => 15,
-        ]);
+        ] + ($expected_mode !== null ? ['redirection' => 0] : []), $expected_mode);
     }
 
     public function get(string $path): array
@@ -223,7 +223,7 @@ class Waffo_Api_Client
         ];
     }
 
-    private function request(string $method, string $path, string $body, array $args): array
+    private function request(string $method, string $path, string $body, array $args, ?string $expected_mode = null): array
     {
         $url = $this->base_url . $path;
 
@@ -248,6 +248,10 @@ class Waffo_Api_Client
 
             // 调用方捕获此异常时，记录日志请脱敏请求/响应体中的支付凭证等敏感字段，避免泄漏到日志系统。
             throw new Waffo_Api_Exception(esc_html($message), (int) $status_code, $error_code === null ? null : esc_html((string) $error_code));
+        }
+
+        if ($expected_mode !== null && wp_remote_retrieve_header($response, 'x-waffo-environment') !== $expected_mode) {
+            throw new Waffo_Api_Exception('Unverified API environment.', $status_code, 'environment_mismatch');
         }
 
         return $decoded;

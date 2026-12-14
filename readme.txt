@@ -4,7 +4,7 @@ Tags: payments, checkout, merchant of record, digital products, payment gateway
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.1.5
+Stable tag: 0.1.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -20,6 +20,7 @@ Waffo Pancake acts as the Merchant of Record and handles payment processing and 
 
 * Works with both the classic and block-based WooCommerce checkout.
 * Card details are collected on Waffo's hosted checkout page.
+* Register the store's HTTPS webhook automatically and add missing events to an existing webhook.
 * Signed Waffo notifications update WooCommerce orders. The plugin also checks unpaid one-time orders every 15 minutes.
 * Optional fixed-price subscriptions (beta) require the separate [WooCommerce Subscriptions](https://woocommerce.com/products/woocommerce-subscriptions/) extension. Pancake collects renewals and the plugin records each payment in WooCommerce.
 * Request refunds from the WooCommerce order screen.
@@ -39,6 +40,7 @@ This plugin connects to the Waffo Pancake service, operated by Waffo, to create 
 
 **Waffo Pancake API** (`https://api.waffo.ai`)
 
+* With automatic webhooks enabled, the plugin checks the configured store and environment after you save the gateway settings or upgrade. It reads webhook IDs, channels, URLs, event lists and environment flags. To register an endpoint, it sends this site's HTTPS callback URL, Store ID, environment, channel and event list. To add missing events it sends the matching webhook ID and merged event list.
 * Before checkout, the plugin uses the Waffo Product ID to verify that the product is active in the configured store and matches the order type and, for subscriptions, the billing interval.
 * When a buyer places an order with this payment method, the plugin sends the Waffo Product ID, order currency and total amount, tax category, the WooCommerce order number, the buyer's billing email address and the store's order-received URL, to create a checkout session.
 * When the store manager issues a refund, the plugin sends the Waffo payment ID, refund amount, currency, refund reason and a refund reference.
@@ -54,11 +56,11 @@ This plugin connects to the Waffo Pancake service, operated by Waffo, to create 
 
 * Waffo sends payment, subscription and refund notifications to the store's REST endpoint `/wp-json/waffo-pancake/v1/webhook`. Each notification is verified with Waffo's public key and must belong to the configured Store ID. Order updates require the Waffo Pancake payment method and a saved checkout session.
 
-Waffo terms and policies:
+**Waffo terms and policies**
 
-* Developer Terms: https://waffo.ai/en/developer-terms
-* Buyer Terms: https://www.waffo.ai/en/buyer-terms
-* Privacy Policy: https://waffo.ai/en/privacy
+* [Developer Terms](https://www.waffo.ai/developer-terms)
+* [Buyer Terms](https://www.waffo.ai/buyer-terms)
+* [Privacy Policy](https://www.waffo.ai/privacy)
 
 == Installation ==
 
@@ -68,13 +70,20 @@ Waffo terms and policies:
    * Environment: Test or Production. It must match the environment your API key was created in.
    * Merchant ID and Private Key: from Waffo Dashboard → API & Development.
    * Store ID (STO_xxx): from your Waffo store settings.
-4. In Waffo Dashboard → Settings → Webhooks, add an `http` webhook pointing to `https://your-store.example/wp-json/waffo-pancake/v1/webhook` and subscribe to at least `checkout.expired`, `order.completed`, `refund.succeeded` and `refund.failed`.
+4. Enable the gateway, leave Automatic webhooks selected and save. Use your public HTTPS site and an owner or admin API key. WP-Cron runs the setup in the background. Refresh the payment settings to check the result under Webhook setup.
 5. Edit each product you sell through Waffo and enter its Waffo Product ID (PROD_xxx) in the General tab.
+6. Place a test order and verify the payment in WooCommerce before switching to Production.
+
+**Existing stores and manual setup**
+
+On upgrade the plugin checks the webhook for this site and environment. It keeps your existing events and adds missing ones. If the address is new, confirm the displayed URL and save the gateway settings to register it. Paused or ambiguous webhooks require manual review.
+
+If your API key cannot manage webhooks, open Waffo Dashboard → Settings → Webhooks. Select HTTP and the matching environment. Use the exact callback URL shown under Webhook setup and select `order.completed`, `checkout.expired`, `refund.succeeded` and `refund.failed`. Turning off Automatic webhooks leaves remote settings unchanged.
 
 **Optional subscription setup (beta)**
 
 1. Install and activate WooCommerce Subscriptions. Create a simple subscription and link it to a Pancake subscription product in the same store with matching currency and billing interval.
-2. Add these webhook events: `subscription.activated`, `subscription.payment_succeeded`, `subscription.renewed`, `subscription.past_due`, `subscription.recovered`, `subscription.canceling`, `subscription.uncanceled` and `subscription.canceled`.
+2. Enabling subscription sign-ups adds the following events automatically. For manual setup, also select `subscription.activated`, `subscription.payment_succeeded`, `subscription.renewed`, `subscription.past_due`, `subscription.recovered`, `subscription.canceling`, `subscription.uncanceled` and `subscription.canceled`.
 3. On an isolated test store that allows automatic renewals, select Test with a Test API key and enable fixed-price subscriptions in the gateway settings. Verify sign-up, renewal and cancellation before enabling subscriptions in production.
 
 == Screenshots ==
@@ -107,6 +116,11 @@ Make sure the webhook is registered in the Waffo Dashboard with the correct URL 
 
 == Changelog ==
 
+= 0.1.6 =
+* Register the HTTPS webhook on setup and add missing events on upgrade. Preserve existing events and other destinations.
+* Display setup status and manual instructions when automatic configuration needs attention.
+* Use direct links to Waffo's English terms and privacy policy.
+
 = 0.1.5 =
 * Verify the charge, currency and checkout reference before fulfilling one-time orders. Retry failed payment saves without repeating fulfillment.
 * Restore downloads after failed line-item refunds and preserve scheduled subscription access until full refunds succeed.
@@ -137,6 +151,9 @@ Make sure the webhook is registered in the Waffo Dashboard with the correct URL 
 * First beta release: one-time payments through Waffo hosted checkout, signed webhooks, background reconciliation and refund requests.
 
 == Upgrade Notice ==
+
+= 0.1.6 =
+The plugin checks your matching webhook automatically. Review Webhook setup in gateway settings if the URL has changed or your API key lacks permission.
 
 = 0.1.5 =
 Add `checkout.expired` to your Pancake webhook. Check older failed refunds manually. Download recovery applies to refunds submitted after upgrading.
