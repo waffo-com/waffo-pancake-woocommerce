@@ -8,18 +8,20 @@ Stable tag: 0.1.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Accept payments in WooCommerce through Waffo Pancake, the Merchant of Record for software and digital products.
+Accept one-time payments for software and digital products in WooCommerce with Waffo Pancake hosted checkout.
 
 == Description ==
 
-Waffo Pancake for WooCommerce adds Waffo Pancake as a payment method at checkout. Buyers are redirected to the secure Waffo hosted checkout page to pay. Waffo Pancake acts as the Merchant of Record, handling payment processing and sales tax for software and digital products.
+Add Waffo Pancake to your WooCommerce store to sell software and digital products. Customers pay on Waffo's hosted checkout, and the plugin updates their order in WooCommerce after Waffo confirms payment.
+
+Waffo Pancake acts as the Merchant of Record and handles payment processing and sales tax for these transactions.
 
 **Features**
 
-* Waffo hosted checkout: card data never touches your store
-* Order status is updated from signed Waffo webhooks
-* Background reconciliation every 15 minutes recovers orders if a webhook is missed
-* Refunds can be requested from the WooCommerce order screen
+* Works with both the classic and block-based WooCommerce checkout.
+* Card details are collected on Waffo's hosted checkout page.
+* Signed Waffo notifications update WooCommerce orders. The plugin checks orders awaiting payment every 15 minutes in case a notification is missed.
+* Request refunds from the WooCommerce order screen.
 
 **Current limitations**
 

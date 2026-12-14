@@ -1,0 +1,43 @@
+name: Update WordPress.org listing
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wordpress-org-release
+  queue: max
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SLUG: waffo-pancake-for-woocommerce
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify the current stable version
+        shell: bash
+        run: |
+          local_version=$(awk '$1 == "Stable" && $2 == "tag:" { print $3 }' readme.txt)
+          published_version=$(curl --fail --silent --show-error --max-time 30 \
+            "https://plugins.svn.wordpress.org/$SLUG/trunk/readme.txt" |
+            awk '$1 == "Stable" && $2 == "tag:" { print $3 }')
+          if [[ -z "$local_version" || "$local_version" != "$published_version" ]]; then
+            echo '::error::Listing updates must match the stable version already on WordPress.org.'
+            exit 1
+          fi
+
+      - name: Publish readme and directory assets
+        uses: 10up/action-wordpress-plugin-asset-update@2480306f6f693672726d08b5917ea114cb2825f7 # 2.2.0
+        env:
+          IGNORE_OTHER_FILES: 'true'
+          SVN_USERNAME: weibaichao
+          SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
