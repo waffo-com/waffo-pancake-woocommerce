@@ -32,6 +32,11 @@ final class Checkout_Attempt
         return $attempt['id'];
     }
 
+    public static function reference(object $order): ?string
+    {
+        return $order->get_meta(self::SNAPSHOT)['id'] ?? null;
+    }
+
     public static function matches(object $order, ?string $reference): bool
     {
         $attempt = $order->get_meta(self::SNAPSHOT);

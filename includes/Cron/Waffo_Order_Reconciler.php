@@ -49,18 +49,15 @@ class Waffo_Order_Reconciler
 
     private function reconcile(string $wc_order_id): ?string
     {
-        $order = $this->client->find_onetime_order_by_external_id($this->store_id, $wc_order_id);
-        if ($order === null) {
+        $orders = $this->client->find_onetime_orders_by_external_id($this->store_id, $wc_order_id);
+        if (!$orders) {
             ($this->log)(sprintf('Reconcile: no Waffo order found for WC order #%s (store %s)', $wc_order_id, $this->store_id));
             return null;
         }
 
+        $order = count($orders) === 1 ? $orders[0] : $this->resolve_retries($wc_order_id, $orders);
         $status = (string) ($order['status'] ?? '');
-
         $metadata = $order['metadata'] ?? [];
-        if (is_string($metadata)) {
-            $metadata = json_decode($metadata, true);
-        }
         if ($status === 'completed') {
             $this->sync->mark_paid($wc_order_id, $this->payment($order) + ['orderMetadata' => $metadata], 'cron reconcile');
         } elseif ($status === 'canceled') {
@@ -83,9 +80,41 @@ class Waffo_Order_Reconciler
         return $results;
     }
 
+    /** A buyer returning to checkout can leave unpaid orders alongside the paid one. */
+    private function resolve_retries(string $wc_order_id, array $orders): array
+    {
+        $reference = $this->sync->checkout_reference($wc_order_id);
+        $by_status = [];
+        foreach ($orders as $order) {
+            if (!$reference || ($order['metadata']['wooCheckout'] ?? null) !== $reference) {
+                throw new \RuntimeException('Unrelated checkout attempts.');
+            }
+            $status = $order['status'] ?? '';
+            if ($status !== 'completed' && !$this->is_unpaid_retry($order)) {
+                throw new \RuntimeException('Inconsistent checkout payment status.');
+            }
+            $by_status[$status][] = $order;
+        }
+        if (count($by_status['completed'] ?? []) > 1) {
+            throw new \RuntimeException('Multiple completed orders for one checkout.');
+        }
+        // Cancel only when every related order has been canceled.
+        return $by_status['completed'][0] ?? $by_status['pending'][0] ?? $by_status['canceled'][0];
+    }
+
+    private function is_unpaid_retry(array $order): bool
+    {
+        return in_array($order['status'] ?? null, ['pending', 'canceled'], true) && !$this->successful_charges($order);
+    }
+
+    private function successful_charges(array $order): array
+    {
+        return array_values(array_filter($order['payments'] ?? [], static fn ($p) => ($p['status'] ?? '') === 'succeeded'));
+    }
+
     private function payment(array $order): array
     {
-        $charges = array_values(array_filter($order['payments'] ?? [], static fn ($p) => ($p['status'] ?? '') === 'succeeded'));
+        $charges = $this->successful_charges($order);
         if (count($charges) !== 1) {
             return [];
         }

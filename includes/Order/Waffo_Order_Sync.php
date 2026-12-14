@@ -39,6 +39,12 @@ class Waffo_Order_Sync
         };
     }
 
+    public function checkout_reference(string $wc_order_id): ?string
+    {
+        $order = $this->load($wc_order_id);
+        return $order ? Checkout_Attempt::reference($order) : null;
+    }
+
     public function mark_paid(string $wc_order_id, array $data, string $source): bool
     {
         if (!$this->is_valid_order_id($wc_order_id)) {

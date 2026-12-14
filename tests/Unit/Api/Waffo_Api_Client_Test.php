@@ -256,7 +256,7 @@ class Waffo_Api_Client_Test extends TestCase
         $this->assertSame('TKT_1', $result['id']);
     }
 
-    public function test_find_onetime_order_by_external_id_queries_by_store_and_ref(): void
+    public function test_find_onetime_orders_by_external_id_queries_by_store_and_ref(): void
     {
         \WP_Mock::userFunction('wp_json_encode')
             ->andReturnUsing(fn ($value) => json_encode($value));
@@ -285,28 +285,59 @@ class Waffo_Api_Client_Test extends TestCase
 
         $client = $this->make_client();
 
-        $result = $client->find_onetime_order_by_external_id('STO_1', '42"}_injected');
+        $result = $client->find_onetime_orders_by_external_id('STO_1', '42"}_injected');
 
-        $this->assertSame('ORD_1', $result['id']);
-        $this->assertSame('completed', $result['status']);
-        $this->assertSame('PAY_ok', $result['payments'][1]['id']);
+        $this->assertSame('ORD_1', $result[0]['id']);
+        $this->assertSame('completed', $result[0]['status']);
+        $this->assertSame('PAY_ok', $result[0]['payments'][1]['id']);
     }
 
-    public function test_find_onetime_order_by_external_id_returns_null_when_not_found(): void
+    public function test_find_onetime_orders_by_external_id_returns_empty_list_when_not_found(): void
     {
         \WP_Mock::userFunction('wp_json_encode')
             ->andReturnUsing(fn ($value) => json_encode($value));
 
+        \WP_Mock::userFunction('get_option')->andReturn(['environment' => 'test']);
         $body = '{"data":{"onetimeOrders":[]}}';
         \WP_Mock::userFunction('wp_remote_post')->once()->andReturn(['response' => ['code' => 200], 'body' => $body]);
         \WP_Mock::userFunction('is_wp_error')->andReturn(false);
         \WP_Mock::userFunction('wp_remote_retrieve_response_code')->andReturn(200);
         \WP_Mock::userFunction('wp_remote_retrieve_body')->andReturn($body);
 
-        $this->assertNull($this->make_client()->find_onetime_order_by_external_id('STO_1', '404'));
+        $this->assertSame([], $this->make_client()->find_onetime_orders_by_external_id('STO_1', '404'));
     }
 
-    public function test_find_onetime_order_by_external_id_throws_on_graphql_errors_with_200(): void
+    /** @dataProvider incomplete_results */
+    public function test_lookup_rejects_an_unverified_or_truncated_result(array $change, int $count): void
+    {
+        $order = ['id' => 'ORD_1', 'storeId' => 'STO_1', 'testMode' => true,
+            'orderMerchantExternalId' => '42', 'status' => 'pending', 'payments' => []];
+        $rows = array_fill(0, $count, $order);
+        $rows[$count - 1] = $change + $order;
+        $body = json_encode(['data' => ['onetimeOrders' => $rows]]);
+        \WP_Mock::userFunction('wp_json_encode')->andReturnUsing(fn ($value) => json_encode($value));
+        \WP_Mock::userFunction('get_option')->andReturn(['environment' => 'test']);
+        \WP_Mock::userFunction('wp_remote_post')->once()->andReturn(['body' => $body]);
+        \WP_Mock::userFunction('is_wp_error')->andReturn(false);
+        \WP_Mock::userFunction('wp_remote_retrieve_response_code')->andReturn(200);
+        \WP_Mock::userFunction('wp_remote_retrieve_body')->andReturn($body);
+
+        $this->expectException(Waffo_Api_Exception::class);
+        $this->make_client()->find_onetime_orders_by_external_id('STO_1', '42');
+    }
+
+    public static function incomplete_results(): array
+    {
+        return [
+            'other store' => [['storeId' => 'STO_other'], 2],
+            'other environment' => [['testMode' => false], 2],
+            'other order' => [['orderMerchantExternalId' => '43'], 2],
+            'missing payments' => [['payments' => null], 2],
+            'possibly incomplete page' => [[], 50],
+        ];
+    }
+
+    public function test_find_onetime_orders_by_external_id_throws_on_graphql_errors_with_200(): void
     {
         \WP_Mock::userFunction('wp_json_encode')
             ->andReturnUsing(fn ($value) => json_encode($value));
@@ -320,7 +351,7 @@ class Waffo_Api_Client_Test extends TestCase
 
         $this->expectException(Waffo_Api_Exception::class);
         $this->expectExceptionMessage('Expected format');
-        $this->make_client()->find_onetime_order_by_external_id('bad', '1');
+        $this->make_client()->find_onetime_orders_by_external_id('bad', '1');
     }
 
     public function test_issue_session_token_forwards_payload_and_returns_data(): void

@@ -5,6 +5,8 @@ use WaffoPancake\Signing\Waffo_Signer;
 
 class Waffo_Api_Client
 {
+    private const ORDER_PAGE_SIZE = 50;
+
     private Waffo_Signer $signer;
     private string $merchant_id;
     private string $base_url;
@@ -177,14 +179,14 @@ class Waffo_Api_Client
      * 而 onetimeOrders 列表查询要求 storeId，所以网关设置里需要商户填写 Store ID。
      *
      * 使用GraphQL variables参数化传参，避免订单号里的特殊字符破坏query语法或引入注入风险。
-     * 返回 null 表示未找到；GraphQL层错误（即使HTTP 200）抛 Waffo_Api_Exception。
+     * 返回同一次结账关联的所有候选订单，买家返回收银台重试时可能有多笔。
      *
-     * @return array|null
+     * @return list<array>
      */
-    public function find_onetime_order_by_external_id(string $store_id, string $external_id): ?array
+    public function find_onetime_orders_by_external_id(string $store_id, string $external_id): array
     {
         $query = 'query FindOrderByRef($storeId: String!, $ref: String!) {'
-            . ' onetimeOrders(storeId: $storeId, limit: 2, filter: { orderMerchantExternalId: { eq: $ref } }) {'
+            . ' onetimeOrders(storeId: $storeId, limit: ' . self::ORDER_PAGE_SIZE . ', filter: { orderMerchantExternalId: { eq: $ref } }) {'
             . ' id storeId testMode status currency orderMerchantExternalId metadata'
             . ' payments { id status pspAmountDetails { currency amount } } } }';
 
@@ -198,17 +200,21 @@ class Waffo_Api_Client
             throw new Waffo_Api_Exception(esc_html($message), 200);
         }
 
-        $orders = $response['data']['onetimeOrders'] ?? [];
-        if (!$orders) {
-            return null;
+        $orders = $response['data']['onetimeOrders'] ?? null;
+        // A full page may hide another successful charge.
+        if (!is_array($orders) || !array_is_list($orders) || count($orders) >= self::ORDER_PAGE_SIZE) {
+            throw new Waffo_Api_Exception('Incomplete one-time order lookup.', 200);
         }
-        $order = $orders[0];
-        if (count($orders) !== 1 || ($order['storeId'] ?? null) !== $store_id
-            || ($order['orderMerchantExternalId'] ?? null) !== $external_id
-            || ($order['testMode'] ?? null) !== (\WaffoPancake\Waffo_Settings::environment() === 'test')) {
-            throw new Waffo_Api_Exception('Ambiguous or unrelated one-time order.');
+        $test = \WaffoPancake\Waffo_Settings::environment() === 'test';
+        foreach ($orders as $i => $order) {
+            if (($order['storeId'] ?? null) !== $store_id || ($order['orderMerchantExternalId'] ?? null) !== $external_id
+                || ($order['testMode'] ?? null) !== $test || !is_array($order['payments'] ?? null)) {
+                throw new Waffo_Api_Exception('Unrelated or incomplete one-time order.', 200);
+            }
+            $metadata = $order['metadata'] ?? [];
+            $orders[$i]['metadata'] = is_string($metadata) ? json_decode($metadata, true) : $metadata;
         }
-        return $order;
+        return $orders;
     }
 
     private function signed_headers(string $method, string $path, string $body): array

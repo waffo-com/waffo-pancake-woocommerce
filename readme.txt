@@ -4,7 +4,7 @@ Tags: payments, checkout, merchant of record, digital products, payment gateway
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.1.6
+Stable tag: 0.1.7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -110,11 +110,20 @@ For a cancellation at the end of the current period, WooCommerce uses the exact 
 
 When you click Refund on an order, the plugin submits a refund request to Waffo and WooCommerce records the refund right away. Waffo processes the request asynchronously. If Waffo reports the refund as failed, the plugin removes that refund record from the order, restores the order status and adds an order note. Download permissions removed by that refund are restored with the original usage and expiry. Check the final result in the Waffo Dashboard before requesting another refund.
 
+= How can a buyer retry a one-time payment? =
+
+Before paying, the buyer can use Back to Merchant on the payment page or the browser's Back button to return to checkout. If the buyer closed the page and the original link has expired, check Pancake for successful or in-progress payments on the original order. If there are none, the buyer can start a new order in WooCommerce.
+
 = The buyer paid but the order is still On hold. What should I check? =
 
 Make sure the webhook is registered in the Waffo Dashboard with the correct URL and that the Environment setting matches your API key. The Store ID must match the store in the notification. Check order notes for a late charge or a mismatch in the total, currency or checkout reference. The background reconciliation job also checks unpaid one-time orders every 15 minutes. Enable Debug Log in the plugin settings and look at WooCommerce → Status → Logs (source `waffo_pancake`).
 
 == Changelog ==
+
+= 0.1.7 =
+* Recover a missed payment notification when a buyer returns to checkout and completes a one-time payment on a later attempt.
+* Check that all attempts belong to the same checkout and only one payment succeeded. Leave conflicting records for review.
+* Keep the order open while another attempt is pending and no payment has succeeded.
 
 = 0.1.6 =
 * Register the HTTPS webhook on setup and add missing events on upgrade. Preserve existing events and other destinations.
@@ -151,6 +160,9 @@ Make sure the webhook is registered in the Waffo Dashboard with the correct URL 
 * First beta release: one-time payments through Waffo hosted checkout, signed webhooks, background reconciliation and refund requests.
 
 == Upgrade Notice ==
+
+= 0.1.7 =
+Fixes missed payment updates after checkout retries. No settings changes are required.
 
 = 0.1.6 =
 The plugin checks your matching webhook automatically. Review Webhook setup in gateway settings if the URL has changed or your API key lacks permission.

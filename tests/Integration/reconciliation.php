@@ -1,6 +1,7 @@
 <?php
 /** Run on a disposable WooCommerce site. Keep the first 50 orders outstanding. */
 use WaffoPancake\Cron\Waffo_Reconcile_Scheduler;
+use WaffoPancake\Order\Checkout_Attempt;
 use WaffoPancake\Waffo_Settings;
 
 if (!defined('WP_CLI') || !class_exists('WC_Order')) {
@@ -21,7 +22,7 @@ $check = static function ($ok, $name) {
 $ids = [];
 $hits = [];
 $time = time() - 2 * DAY_IN_SECONDS;
-for ($k = 0; $k < 54; $k++) {
+for ($k = 0; $k < 55; $k++) {
     $order = wc_create_order();
     $order->set_currency('USD');
     $order->set_total('10');
@@ -30,9 +31,14 @@ for ($k = 0; $k < 54; $k++) {
     $order->set_date_created($time + 5 * $k);
     $order->update_meta_data('_waffo_checkout_session_id', 'cs_' . wp_generate_uuid4());
     $order->save();
+    if ($k === 54) {
+        $checkout = Checkout_Attempt::reserve($order, [
+            'currency' => 'USD', 'priceSnapshot' => ['amount' => '10.00'],
+        ]);
+    }
     $ids[] = $order->get_id();
 }
-add_filter('pre_http_request', static function ($pre, $args, $url) use (&$hits, $ids) {
+add_filter('pre_http_request', static function ($pre, $args, $url) use (&$hits, $ids, $checkout) {
     if (!str_ends_with($url, '/v1/graphql')) {
         return new WP_Error('offline', 'Offline');
     }
@@ -49,6 +55,12 @@ add_filter('pre_http_request', static function ($pre, $args, $url) use (&$hits, 
         ]] : [],
     ];
     $rows = $index === 52 ? [$order, $order] : [$order];
+    if ($index === 54) {
+        $order['metadata'] = ['wooCheckout' => $checkout];
+        $unpaid = ['id' => 'ORD_retry', 'status' => 'pending', 'payments' => [],
+            'metadata' => wp_json_encode($order['metadata'])] + $order;
+        $rows = [$unpaid, $order];
+    }
     return ['response' => ['code' => 200], 'headers' => [], 'body' => wp_json_encode(['data' => ['onetimeOrders' => $rows]])];
 }, 10, 3);
 add_action('woocommerce_pre_payment_complete', static function ($id) use ($ids) {
@@ -65,6 +77,8 @@ $check(in_array($ids[50], $hits, true) && !wc_get_order($ids[50])->is_paid(), 'N
 $check(wc_get_order($ids[51])->get_meta('_waffo_payment_review') && !wc_get_order($ids[51])->is_paid(), 'Cron rejects mismatched charge');
 $check(!wc_get_order($ids[52])->is_paid(), 'Ambiguous remote order ignored');
 $check(wc_get_order($ids[53])->get_transaction_id() === 'PAY_' . $ids[53], 'Later payment saved despite earlier failures');
+$retry = wc_get_order($ids[54]);
+$check($retry->is_paid() && $retry->get_transaction_id() === 'PAY_' . $ids[54], 'Cron recovers the only paid checkout after a return');
 foreach ($ids as $id) {
     wc_get_order($id)->delete(true);
 }
