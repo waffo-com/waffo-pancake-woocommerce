@@ -12,7 +12,6 @@ final class Subscription_Sync
     public const REMOTE_ID = '_waffo_subscription_order_id';
     public const STATUS = '_waffo_remote_subscription_status';
     private const UPDATED = '_waffo_subscription_updated';
-    private const PERIOD_END = '_waffo_subscription_period_end';
     private const PERIOD_ORDER = '_waffo_period_order_';
 
     public static function apply(\WC_Order $parent, array $event): void
@@ -59,26 +58,34 @@ final class Subscription_Sync
         if ($remote && $remote !== $data['orderId']) {
             return;
         }
+        $at = self::timestamp($event['timestamp'] ?? '');
+        if (!$is_charge && (!$at || $at < (int) $subscription->get_meta(self::UPDATED)
+            || $subscription->has_status(['cancelled', 'expired']))) {
+            return;
+        }
+
+        // Resolve before changing state. A failed lookup must leave this delivery retryable.
+        $end = null;
+        if ($is_charge || in_array($status, ['active', 'pending-cancel'], true)) {
+            $end = Waffo_Settings::make_api_client()->subscription_period_end(
+                $data['orderId'],
+                Waffo_Settings::store_id(),
+                (string) $parent->get_id(),
+                Waffo_Settings::environment() === 'test',
+                $data['periodNumber'] ?? null
+            );
+        }
         if (!$remote) {
             $subscription->update_meta_data(self::REMOTE_ID, $data['orderId']);
             $subscription->save_meta_data();
         }
         if ($is_charge) {
             self::record_payment($parent, $subscription, $data);
+            // payment_complete can recalculate the next payment on a fresh WCS object.
+            self::sync_schedule(wcs_get_subscription($id), $end);
             return;
         }
 
-        $at = self::timestamp($event['timestamp'] ?? '');
-        if (!$at || $at < (int) $subscription->get_meta(self::UPDATED)
-            || $subscription->has_status(['cancelled', 'expired'])) {
-            return;
-        }
-        if ($status === 'active' && !empty($data['currentPeriodEnd'])) {
-            $end = strtotime($data['currentPeriodEnd'] . ' UTC');
-            if ($end && $end > time()) {
-                $subscription->update_meta_data(self::PERIOD_END, $end);
-            }
-        }
         $subscription->update_meta_data(self::UPDATED, $at);
         $subscription->update_meta_data(self::STATUS, $status);
         $subscription->save_meta_data();
@@ -87,7 +94,9 @@ final class Subscription_Sync
             return;
         }
         self::set_status($subscription, $status);
-        self::sync_next_date($subscription);
+        if ($end !== null) {
+            self::sync_schedule($subscription, $end);
+        }
     }
 
     private static function timestamp(string $timestamp): int
@@ -98,11 +107,16 @@ final class Subscription_Sync
         return (int) (new \DateTimeImmutable($timestamp))->format('Uv');
     }
 
-    private static function sync_next_date(\WC_Subscription $subscription): void
+    private static function sync_schedule(\WC_Subscription $subscription, int $end): void
     {
-        $end = (int) $subscription->get_meta(self::PERIOD_END);
-        if ($subscription->has_status('active') && $end > time() && $subscription->get_time('next_payment') !== $end) {
-            $subscription->update_dates(['next_payment' => gmdate('Y-m-d H:i:s', $end)]);
+        // WCS moves next_payment to end on cancellation and reschedules its access cutoff.
+        $field = match ($subscription->get_status()) {
+            'active' => 'next_payment',
+            'pending-cancel' => 'end',
+            default => null,
+        };
+        if ($field && $end > time() && $subscription->get_time($field) !== $end) {
+            $subscription->update_dates([$field => gmdate('Y-m-d H:i:s', $end)], 'gmt');
         }
     }
 
@@ -180,7 +194,6 @@ final class Subscription_Sync
         if (in_array($status, ['on-hold', 'pending-cancel'], true)) {
             self::set_status($latest, $status);
         }
-        self::sync_next_date($latest);
     }
 
     private static function payment_order(\WC_Order $parent, \WC_Subscription $subscription, int $period): \WC_Order

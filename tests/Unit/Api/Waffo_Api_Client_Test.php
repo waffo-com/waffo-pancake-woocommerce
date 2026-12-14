@@ -385,6 +385,54 @@ class Waffo_Api_Client_Test extends TestCase
         $this->make_client()->create_refund_ticket('PAY_1', '4.00', 'USD', 'Refund');
     }
 
+    private const SUBSCRIPTION = [
+        'id' => 'ORD_1', 'storeId' => 'STO_1', 'orderMerchantExternalId' => '125',
+        'testMode' => true, 'currentPeriodNumber' => 2, 'currentPeriodEnd' => '2027-02-14T06:23:06.000Z',
+    ];
+
+    /** @dataProvider period_end_times */
+    public function test_subscription_period_end_preserves_the_utc_second(string $end): void
+    {
+        $this->respond(['data' => ['subscriptionOrder' => ['currentPeriodEnd' => $end] + self::SUBSCRIPTION]]);
+        self::assertSame(
+            gmmktime(6, 23, 6, 2, 14, 2027),
+            $this->make_client()->subscription_period_end('ORD_1', 'STO_1', '125', true, 2)
+        );
+    }
+
+    public static function period_end_times(): array
+    {
+        return [
+            'milliseconds' => ['2027-02-14T06:23:06.000Z'],
+            'explicit offset' => ['2027-02-14T14:23:06+08:00'],
+            'previous local day' => ['2027-02-13T22:23:06-08:00'],
+        ];
+    }
+
+    /** @dataProvider invalid_periods */
+    public function test_unverified_or_imprecise_period_end_is_rejected(array $changes, array $errors = []): void
+    {
+        $this->respond(['data' => ['subscriptionOrder' => $changes + self::SUBSCRIPTION], 'errors' => $errors]);
+        $this->expectException(Waffo_Api_Exception::class);
+        $this->make_client()->subscription_period_end('ORD_1', 'STO_1', '125', true, 2);
+    }
+
+    public static function invalid_periods(): array
+    {
+        return [
+            'other order' => [['id' => 'ORD_2']],
+            'other store' => [['storeId' => 'STO_2']],
+            'other environment' => [['testMode' => false]],
+            'other parent' => [['orderMerchantExternalId' => '124']],
+            'previous period' => [['currentPeriodNumber' => 1]],
+            'partial GraphQL failure' => [[], [['message' => 'Unavailable']]],
+            'date only' => [['currentPeriodEnd' => '2027-02-14']],
+            'missing' => [['currentPeriodEnd' => null]],
+            'unknown zone' => [['currentPeriodEnd' => '2027-02-14T06:23:06']],
+            'invalid date' => [['currentPeriodEnd' => '2027-02-30T06:23:06.000Z']],
+        ];
+    }
+
     public function test_wrong_subscription_cannot_confirm_cancellation(): void
     {
         $this->respond(['data' => ['orderId' => 'ORD_other', 'status' => 'canceling']]);

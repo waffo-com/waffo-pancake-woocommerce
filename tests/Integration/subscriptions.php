@@ -22,14 +22,23 @@ $check = static function ($ok, $name) {
     echo "PASS $name\n";
 };
 $requests = [];
-add_filter('pre_http_request', static function ($pre, $args, $url) use (&$requests) {
+$period_end = gmdate('Y-m-d', strtotime('+1 month')) . 'T06:17:05.000Z';
+$period_number = 1;
+add_filter('pre_http_request', static function ($pre, $args, $url) use (&$requests, &$period_end, &$period_number, &$id) {
     if (!str_starts_with($url, Waffo_Settings::API_BASE_URL)) {
         return new WP_Error('unexpected_request', 'No network in the integration test');
     }
     $path = wp_parse_url($url, PHP_URL_PATH);
-    $requests[$path][] = json_decode($args['body'], true);
+    $body = json_decode($args['body'], true);
+    $requests[$path][] = $body;
     $data = match ($path) {
-        '/v1/graphql' => ['product' => ['id' => 'PROD_demo', 'storeId' => 'STO_demo', 'status' => 'active', 'billingPeriod' => 'monthly']],
+        '/v1/graphql' => str_contains($body['query'], 'subscriptionOrder(')
+            ? ['subscriptionOrder' => [
+                'id' => $body['variables']['id'], 'storeId' => 'STO_demo', 'testMode' => true,
+                'orderMerchantExternalId' => (string) $id, 'currentPeriodNumber' => $period_number,
+                'currentPeriodEnd' => $period_end,
+            ]]
+            : ['product' => ['id' => 'PROD_demo', 'storeId' => 'STO_demo', 'status' => 'active', 'billingPeriod' => 'monthly']],
         '/v1/actions/checkout/create-session' => ['sessionId' => 'cs_demo', 'checkoutUrl' => 'https://example.test/pay'],
         '/v1/actions/subscription-order/cancel-order' => ['status' => 'canceling', 'orderId' => 'ORD_demo'],
         default => throw new RuntimeException('Unexpected endpoint'),
@@ -99,29 +108,42 @@ $send('activated', 1, $now, ['currentPeriodEnd' => gmdate('Y-m-d', strtotime('+1
 $check(!wc_get_order($id)->is_paid(), 'Lifecycle event alone cannot settle order');
 $send('payment_succeeded', 1, $now);
 $check(wc_get_order($id)->get_transaction_id() === 'PAY_1' && wcs_get_subscription($sid)->has_status('active'), 'First payment activates subscription');
+$check(wcs_get_subscription($sid)->get_time('next_payment') === strtotime($period_end), 'First period retains the exact UTC second');
 WC_Subscriptions_Manager::process_renewal($sid, 'active', 'Simulated local billing cycle');
 $check(!wcs_get_subscription($sid)->get_related_orders('ids', 'renewal'), 'WooCommerce scheduler does not bill');
 $send('past_due', 2, $now + 1, ['orderId' => 'ORD_unrelated']);
 $check(wcs_get_subscription($sid)->has_status('active'), 'Unrelated subscription ignored');
 $send('past_due', 2, $now + 1);
 $check(wcs_get_subscription($sid)->has_status('on-hold'), 'Overdue subscription put on hold');
+$period_number = 2;
+$period_end = gmdate('Y-m-d', strtotime('+2 months')) . 'T21:43:28.000Z';
 $send('payment_succeeded', 2, $now + 2);
 $check(wcs_get_subscription($sid)->has_status('on-hold'), 'Charge before recovery retains the hold');
 $send('recovered', 2, $now + 2);
 $send('past_due', 2, $now + 1);
 $check(wcs_get_subscription($sid)->has_status('active'), 'Recovery wins over late delivery');
 $send('payment_succeeded', 2, $now + 2);
-$next = gmdate('Y-m-d', strtotime('+2 months'));
+$next = substr($period_end, 0, 10);
+$period_end = $next;
+try {
+    $send('renewed', 2, $now + 3, ['currentPeriodEnd' => $next]);
+    throw new LogicException('A date-only API response must be retried');
+} catch (WaffoPancake\Api\Waffo_Api_Exception $error) {
+    $check(wcs_get_subscription($sid)->get_date('next_payment') === $next . ' 21:43:28', 'Failed lookup preserves the previous schedule');
+}
+$period_end = $next . 'T22:45:12.000Z';
 $send('renewed', 2, $now + 3, ['currentPeriodEnd' => $next]);
-$check(substr(wcs_get_subscription($sid)->get_date('next_payment'), 0, 10) === $next, 'Next billing date follows Pancake');
+$check(wcs_get_subscription($sid)->get_time('next_payment') === strtotime($period_end), 'Renewal retry applies the precise billing time');
 $renewals = wcs_get_subscription($sid)->get_related_orders('ids', 'renewal');
 $check(count($renewals) === 1, 'Exactly one renewal on duplicate charge');
 $renewal = wc_get_order(reset($renewals));
 $check($renewal->get_transaction_id() === 'PAY_2' && $renewal->is_paid(), 'Renewal records its own transaction');
 $check(Subscription_Sync::refund_order(wc_get_order($id), ['periodNumber' => 2, 'paymentId' => 'PAY_2'])->get_id() === $renewal->get_id(), 'Refund resolves to renewal');
 $check(Subscription_Sync::refund_order(wc_get_order($id), ['periodNumber' => 2, 'paymentId' => 'PAY_1']) === null, 'Wrong payment cannot touch renewal');
-$send('canceling', 2, $now + 4);
+$scheduled_end = static fn () => as_next_scheduled_action('woocommerce_scheduled_subscription_end_of_prepaid_term', ['subscription_id' => $sid]);
+$send('canceling', 2, $now + 4, ['currentPeriodEnd' => $next]);
 $check(wcs_get_subscription($sid)->has_status('pending-cancel'), 'End-of-period cancellation');
+$check($scheduled_end() === strtotime($period_end), 'Remote cancellation schedules the exact end');
 $send('uncanceled', 2, $now + 5);
 $check(wcs_get_subscription($sid)->has_status('active'), 'Cancellation withdrawn');
 $cancel_path = '/v1/actions/subscription-order/cancel-order';
@@ -139,6 +161,10 @@ try {
 $requests[$cancel_path] = [];
 wcs_get_subscription($sid)->update_status('pending-cancel');
 $check(($requests[$cancel_path] ?? []) === [['orderId' => 'ORD_demo']], 'WooCommerce cancellation sent to Pancake once');
-$send('canceled', 2, $now + 6);
+$check($scheduled_end() === strtotime($period_end), 'Local cancellation preserves the paid-through second');
+wcs_get_subscription($sid)->update_dates(['end' => $next . ' 00:00:00']);
+$send('canceling', 2, $now + 6, ['currentPeriodEnd' => $next]);
+$check(wcs_get_subscription($sid)->get_time('end') === strtotime($period_end) && $scheduled_end() === strtotime($period_end), 'Canceling event repairs an existing midnight task');
+$send('canceled', 2, $now + 7);
 $send('activated', 1, $now, ['currentPeriodEnd' => gmdate('Y-m-d', strtotime('+1 month'))]);
 $check(wcs_get_subscription($sid)->has_status('cancelled') && count($requests[$cancel_path]) === 1, 'Terminal cancellation stays final');
