@@ -1,0 +1,106 @@
+name: Publish to WordPress.org
+run-name: WordPress.org ${{ inputs.version || github.ref_name }}${{ inputs.dry_run && ' (dry run)' || '' }}
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version in the selected revision (for example, 0.1.2)
+        type: string
+        required: true
+      dry_run:
+        description: Prepare and check the SVN changes without publishing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wordpress-org-release
+  queue: max
+
+jobs:
+  publish:
+    if: ${{ (github.event_name == 'push' && !github.event.deleted) || github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SLUG: waffo-pancake-for-woocommerce
+      SVN_USERNAME: weibaichao
+      BUILD_DIR: build/wordpress-plugin
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify release version
+        id: release
+        shell: bash
+        env:
+          REQUESTED_VERSION: ${{ inputs.version || github.ref_name }}
+        run: |
+          version=${REQUESTED_VERSION#v}
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo '::error::Expected a release version like 0.1.2.'
+            exit 1
+          fi
+
+          plugin=waffo-pancake-woocommerce.php
+          header_version=$(awk '$1 == "*" && $2 == "Version:" { print $3; exit }' "$plugin")
+          stable_tag=$(awk '$1 == "Stable" && $2 == "tag:" { print $3; exit }' readme.txt)
+          if [[ "$header_version" != "$version" || "$stable_tag" != "$version" ]] ||
+            ! grep -Fqx "define('WAFFO_PANCAKE_WC_VERSION', '$version');" "$plugin"; then
+            echo '::error::The plugin header, version constant, and readme stable tag must match the release version.'
+            exit 1
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests
+        run: |
+          composer install --no-interaction --no-progress --prefer-dist
+          composer test
+
+      - name: Build the installable plugin
+        shell: bash
+        run: |
+          mkdir -p "$BUILD_DIR"
+          git archive HEAD LICENSE README.md readme.txt composer.json composer.lock \
+            assets includes waffo-pancake-woocommerce.php | tar -xf - -C "$BUILD_DIR"
+          composer --working-dir="$BUILD_DIR" install --no-dev --no-interaction \
+            --no-progress --prefer-dist --optimize-autoloader
+          test -f "$BUILD_DIR/vendor/autoload.php"
+
+      - name: Check SVN credentials
+        if: ${{ env.DRY_RUN != 'true' }}
+        shell: bash
+        env:
+          SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
+        run: |
+          if [[ -z "$SVN_PASSWORD" ]]; then
+            echo '::error::Add the WordPress.org SVN password as the repository Actions secret SVN_PASSWORD.'
+            exit 1
+          fi
+
+      - name: Deploy release
+        uses: 10up/action-wordpress-plugin-deploy@54bd289b8525fd23a5c365ec369185f2966529c2 # 2.3.0
+        with:
+          dry-run: ${{ env.DRY_RUN }}
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          SVN_PASSWORD: ${{ env.DRY_RUN == 'true' && 'unused-in-dry-run' || secrets.SVN_PASSWORD }}
+
+      - name: Verify the published SVN tag
+        if: ${{ env.DRY_RUN != 'true' }}
+        shell: bash
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          target="$RUNNER_TEMP/published-plugin"
+          svn export --non-interactive --quiet "https://plugins.svn.wordpress.org/$SLUG/tags/$VERSION/" "$target"
+          diff -qr "$BUILD_DIR" "$target"
