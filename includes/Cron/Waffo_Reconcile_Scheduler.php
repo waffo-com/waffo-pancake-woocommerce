@@ -7,9 +7,6 @@ use WaffoPancake\Waffo_Settings;
 /**
  * WP-Cron胶水层：注册定时任务，筛选出需要对账的WC订单，交给 Waffo_Order_Reconciler。
  *
- * 依赖 wc_get_orders / wp_schedule_event 等WordPress运行时函数，无法在纯PHPUnit环境下
- * 单元测试，仅做 php -l 语法检查；可测的判断逻辑都在 Waffo_Order_Reconciler / Waffo_Order_Sync。
- *
  * 轮询窗口：
  *   - 下单后至少过 MIN_AGE 秒才查（给webhook留出正常送达的时间，避免与webhook竞争写订单）
  *   - 只查 MAX_AGE 内的订单（Waffo checkout session本身会过期；更老的订单交给商户人工处理）
@@ -23,6 +20,7 @@ class Waffo_Reconcile_Scheduler
 
     private const MIN_AGE_SECONDS = 10 * MINUTE_IN_SECONDS;
     private const MAX_AGE_SECONDS = 3 * DAY_IN_SECONDS;
+    private const PAGE = 'waffo_reconcile_page';
     private const BATCH_SIZE = 50;
 
     public static function register(): void
@@ -56,6 +54,7 @@ class Waffo_Reconcile_Scheduler
 
     public static function deactivate(): void
     {
+        delete_option(self::PAGE);
         $timestamp = wp_next_scheduled(self::HOOK);
         if ($timestamp) {
             wp_unschedule_event($timestamp, self::HOOK);
@@ -114,11 +113,13 @@ class Waffo_Reconcile_Scheduler
     {
         $now = time();
 
-        $orders = wc_get_orders([
+        $page = max(1, (int) get_option(self::PAGE, 1));
+        $query = [
+            'type'           => 'shop_order',
             'status'         => ['on-hold', 'pending'],
             'payment_method' => Waffo_Settings::GATEWAY_ID,
             'limit'          => self::BATCH_SIZE,
-            'orderby'        => 'date',
+            'orderby'        => 'ID',
             'order'          => 'ASC',
             'date_created'   => ($now - self::MAX_AGE_SECONDS) . '...' . ($now - self::MIN_AGE_SECONDS),
             'return'         => 'ids',
@@ -129,12 +130,17 @@ class Waffo_Reconcile_Scheduler
                     'compare' => 'NOT EXISTS',
                 ],
                 [
-                    'key'     => '_waffo_checkout_session_id',
+                    'key'     => \WaffoPancake\Order\Checkout_Attempt::SESSION,
                     'compare' => 'EXISTS',
                 ],
             ],
-        ]);
-
-        return array_map('strval', is_array($orders) ? $orders : []);
+        ];
+        $orders = wc_get_orders($query + ['offset' => ($page - 1) * self::BATCH_SIZE]);
+        if (!$orders && $page > 1) {
+            $page = 1;
+            $orders = wc_get_orders($query);
+        }
+        update_option(self::PAGE, count($orders) === self::BATCH_SIZE ? $page + 1 : 1, false);
+        return array_map('strval', $orders);
     }
 }

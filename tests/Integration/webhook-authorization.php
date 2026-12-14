@@ -56,6 +56,7 @@ $make_order = static function (string $method = 'waffo_pancake', bool $session =
     $order->set_payment_method($method);
     $order->set_status('on-hold');
     $order->set_total('10.00');
+    $order->set_currency('USD');
     if ($session) {
         $order->update_meta_data('_waffo_checkout_session_id', 'CS_review');
     }
@@ -66,7 +67,8 @@ $event_for = static function (WC_Order $order, string $type = 'order.completed')
     return [
         'storeId' => 'STO_review', 'mode' => 'test', 'eventId' => 'EVT_' . wp_generate_uuid4(),
         'eventType' => $type,
-        'data' => ['orderMerchantExternalId' => (string) $order->get_id(), 'paymentId' => 'PAY_review'],
+        'data' => ['orderMerchantExternalId' => (string) $order->get_id(), 'paymentId' => 'PAY_review',
+            'paymentStatus' => 'succeeded', 'chargedAmount' => '10.00', 'currency' => 'USD'],
     ];
 };
 $snapshot = static function (WC_Order $order): array {
@@ -109,6 +111,26 @@ $assert($dispatch($event)->get_status() === 200, 'duplicate delivery is acknowle
 $assert($snapshot($order) === $before, 'duplicate delivery does not add notes or repeat payment completion');
 $assert($dispatch(array_replace($event, ['storeId' => 'STO_other']))->get_status() === 403, 'store authorization runs before duplicate detection');
 
+foreach (['woocommerce_pre_payment_complete', 'woocommerce_payment_complete'] as $hook) {
+    $retry = $make_order();
+    $notice = $event_for($retry);
+    $fail = static function () {
+        throw new RuntimeException('Simulated payment hook failure');
+    };
+    add_action($hook, $fail);
+    $response = $dispatch($notice);
+    remove_action($hook, $fail);
+    if ($hook === 'woocommerce_pre_payment_complete') {
+        $assert($response->get_status() === 500 && !$snapshot($retry)[2], 'Failure before save is retryable');
+    } else {
+        $assert($response->get_status() === 200 && $snapshot($retry)[2] === 'PAY_review', 'Persisted transaction survives later hook failure');
+    }
+    $assert($dispatch($notice)->get_status() === 200 && wc_get_order($retry->get_id())->is_paid(), 'Redelivery confirms payment');
+    $state = $snapshot($retry);
+    $dispatch($notice);
+    $assert($state === $snapshot($retry), 'Redelivery never fulfills twice');
+}
+
 $refunded = $make_order();
 $refunded->update_status('completed');
 $refund = wc_create_refund(['order_id' => $refunded->get_id(), 'amount' => 10, 'refund_payment' => false]);
@@ -130,4 +152,4 @@ $server->register_route('waffo-pancake/v1', $route, [[
     'methods' => 'POST', 'callback' => [$controller, 'handle'], 'permission_callback' => [$controller, 'authorize'],
 ]], true);
 $assert($dispatch($event_for($order))->get_status() === 503, 'unconfigured store fails closed');
-echo wp_json_encode(['checks' => $checks, 'wordpress' => get_bloginfo('version'), 'woocommerce' => WC_VERSION, 'php' => PHP_VERSION, 'database' => DB_ENGINE]) . "\n";
+echo wp_json_encode(['checks' => $checks, 'wordpress' => get_bloginfo('version'), 'woocommerce' => WC_VERSION, 'php' => PHP_VERSION, 'database' => defined('DB_ENGINE') ? DB_ENGINE : 'mysql']) . "\n";

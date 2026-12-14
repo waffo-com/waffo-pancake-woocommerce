@@ -5,18 +5,7 @@ use WaffoPancake\Subscription\Subscription_Checkout;
 use WaffoPancake\Subscription\Subscription_Sync;
 use WaffoPancake\Waffo_Settings;
 
-/**
- * 把Waffo侧的订单结果同步到WooCommerce订单。
- *
- * webhook（Waffo_Webhook_Controller 的 on_event）和 WP-Cron 兜底轮询（Waffo_Order_Reconciler）
- * 两条链路都收敛到这里，保证"付款成功→WC订单变为已付款并记录PAY_id"只有一种实现，
- * 且天然幂等：同一笔付款不论先从哪条链路到达、到达几次，结果一致。
- *
- * 订单对象不做类型约束（鸭子类型），只依赖 WC_Order 的以下方法：
- * has_status / get_meta / update_meta_data / add_order_note / payment_complete / update_status / save，
- * 退款回滚另外用到 get_refunds()，退款对象只需 get_id / get_meta / get_amount / delete。
- * 这样纯逻辑可以在没有WooCommerce的PHPUnit环境里用假订单对象覆盖。
- */
+/** Authorized order transitions shared by webhook delivery and WP-Cron. */
 class Waffo_Order_Sync
 {
     public const META_PAYMENT_ID = '_waffo_payment_id';
@@ -50,50 +39,66 @@ class Waffo_Order_Sync
         };
     }
 
-    /**
-     * 标记订单已付款。返回true表示本次真正把订单推进到了已付款；false表示订单不存在或已是已付款（幂等命中）。
-     */
-    public function mark_paid(string $wc_order_id, ?string $payment_id, string $source): bool
+    public function mark_paid(string $wc_order_id, array $data, string $source): bool
     {
-        $order = $this->load($wc_order_id);
-        if ($order === null || $order->get_meta(Subscription_Checkout::SUBSCRIPTION)) {
+        if (!$this->is_valid_order_id($wc_order_id)) {
             return false;
         }
-
-        if ($order->has_status(self::PAID_STATUSES)) {
-            // 幂等：已付款订单只补齐缺失的payment id（退款依赖它），不重复走payment_complete
-            if ($payment_id !== null && $payment_id !== '' && $order->get_meta(self::META_PAYMENT_ID) === '') {
-                $order->update_meta_data(self::META_PAYMENT_ID, $payment_id);
-                $order->save();
+        return Order_Lock::run((int) $wc_order_id, function () use ($wc_order_id, $data, $source) {
+            $order = $this->load($wc_order_id);
+            if (!$order || $order->get_meta(Subscription_Checkout::SUBSCRIPTION)) {
+                return false;
             }
-            return false;
-        }
 
-        if ($payment_id !== null && $payment_id !== '') {
-            $order->update_meta_data(self::META_PAYMENT_ID, $payment_id);
-        }
-        $order->add_order_note(sprintf('Waffo Pancake payment confirmed (%s). Payment ID: %s', $source, $payment_id ?? 'n/a'));
-        // payment_complete() 会按商品类型决定 processing/completed，并触发WC标准的付款完成钩子
-        $order->payment_complete($payment_id ?? '');
-        $order->save();
+            $payment = $data['paymentId'] ?? '';
+            $reason = Payment_Confirmation::mismatch($order, $data);
+            if ($reason) {
+                Payment_Confirmation::review($order, $payment, $reason);
+                return false;
+            }
+            if ($order->has_status(self::PAID_STATUSES) || $order->get_date_paid()) {
+                if ($order->get_transaction_id() === $payment && !$order->get_meta(self::META_PAYMENT_ID)) {
+                    $order->update_meta_data(self::META_PAYMENT_ID, $payment);
+                    $order->save_meta_data();
+                } elseif ($order->get_transaction_id() !== $payment) {
+                    Payment_Confirmation::review($order, $payment, 'order already settled');
+                }
+                return false;
+            }
+            if (!$order->has_status(self::AWAITING_PAYMENT_STATUSES)) {
+                Payment_Confirmation::review($order, $payment, 'order no longer awaiting payment');
+                return false;
+            }
 
-        return true;
+            // WC can return false even after saving if a later extension hook throws.
+            $order->update_meta_data(self::META_PAYMENT_ID, $payment);
+            $completed = $order->payment_complete($payment);
+            $saved = $this->load($wc_order_id);
+            if (!$saved || !$saved->get_date_paid() || $saved->get_transaction_id() !== $payment
+                || $saved->get_meta(self::META_PAYMENT_ID) !== $payment) {
+                throw new \RuntimeException('WooCommerce did not persist the payment. Retry delivery.');
+            }
+            if (!$completed) {
+                ($this->log)('Payment persisted but a completion hook failed for order #' . $wc_order_id);
+            }
+            $saved->add_order_note(sprintf('Waffo Pancake payment confirmed (%s). Payment ID: %s', $source, $payment));
+            return true;
+        });
     }
 
-    /**
-     * 标记订单已取消（Waffo侧checkout过期或买家取消）。只处理仍在等待付款的订单，避免误伤已付款订单。
-     */
-    public function mark_canceled(string $wc_order_id, string $reason): bool
+    public function mark_canceled(string $wc_order_id, string $reason, ?string $reference = null): bool
     {
-        $order = $this->load($wc_order_id);
-        if ($order === null || $order->get_meta(Subscription_Checkout::SUBSCRIPTION) || !$order->has_status(self::AWAITING_PAYMENT_STATUSES)) {
+        if (!$this->is_valid_order_id($wc_order_id)) {
             return false;
         }
-
-        $order->update_status('cancelled', 'Waffo Pancake: ' . $reason);
-        $order->save();
-
-        return true;
+        return Order_Lock::run((int) $wc_order_id, function () use ($wc_order_id, $reason, $reference) {
+            $order = $this->load($wc_order_id);
+            if (!$order || $order->get_meta(Subscription_Checkout::SUBSCRIPTION)
+                || !Checkout_Attempt::matches($order, $reference) || !Checkout_Attempt::unpaid($order)) {
+                return false;
+            }
+            return $order->update_status('cancelled', 'Waffo Pancake: ' . $reason);
+        });
     }
 
     /**
@@ -106,43 +111,22 @@ class Waffo_Order_Sync
         $data = is_array($event['data'] ?? null) ? $event['data'] : [];
         $wc_order_id = $data['orderMerchantExternalId'] ?? '';
 
+        if ($type === 'checkout.expired') {
+            Checkout_Expiry::apply($data);
+            return;
+        }
+
         if (!is_string($wc_order_id)) {
             return;
         }
 
         if ($type === 'order.completed') {
-            $this->mark_paid($wc_order_id, $data['paymentId'] ?? null, 'webhook ' . $type);
+            $this->mark_paid($wc_order_id, $data, 'webhook ' . $type);
             return;
         }
 
-        if (str_starts_with($type, 'refund.')) {
-            $order = $this->load($wc_order_id);
-            if ($order === null) {
-                return;
-            }
-
-            if ($order->get_meta(Subscription_Checkout::SUBSCRIPTION)) {
-                $order = Subscription_Sync::refund_order($order, $data);
-                if (!$order) {
-                    return;
-                }
-            }
-            $amount = (string) ($data['refundedAmount'] ?? $data['amount'] ?? '?');
-            $order->add_order_note(sprintf(
-                'Waffo Pancake refund %s: %s %s (event %s).',
-                (string) ($data['refundStatus'] ?? substr($type, strlen('refund.'))),
-                $amount,
-                (string) ($data['currency'] ?? ''),
-                (string) ($event['eventId'] ?? '')
-            ));
-
-            if ($type === 'refund.failed') {
-                // WC在process_refund()提交工单成功时就已生成退款记录；Waffo最终退款失败时撤销它，
-                // 避免后台显示"已退款"而买家实际没收到钱
-                $this->roll_back_refund($order, (string) ($data['refundTicketMerchantExternalId'] ?? ''));
-            }
-
-            $order->save();
+        if (str_starts_with($type, 'refund.') && $this->is_valid_order_id($wc_order_id)) {
+            Order_Lock::run((int) $wc_order_id, fn () => $this->refund($wc_order_id, $type, $data, $event));
             return;
         }
 
@@ -160,12 +144,37 @@ class Waffo_Order_Sync
         }
     }
 
-    /**
-     * 按商户侧退款标识找到对应的WC退款记录并删除；若该退款把订单推成了 refunded，恢复到退款前状态。
-     * 找不到对应记录（旧版本创建的退款、已被删除、重复事件）时只提示商户人工核对，不做其他改动。
-     */
-    private function roll_back_refund(object $order, string $refund_ref): void
+    private function refund(string $wc_order_id, string $type, array $data, array $event): void
     {
+        $order = $this->load($wc_order_id);
+        if ($order === null) {
+            return;
+        }
+
+        if ($order->get_meta(Subscription_Checkout::SUBSCRIPTION)) {
+            $order = Subscription_Sync::refund_order($order, $data);
+            if (!$order) {
+                return;
+            }
+        }
+        $payment = $order->get_meta(self::META_PAYMENT_ID);
+        if ($payment && isset($data['paymentId']) && $data['paymentId'] !== $payment) {
+            $order->add_order_note('Refund payment ID differs from the recorded transaction. Review in Pancake.');
+            return;
+        }
+        $amount = (string) ($data['refundedAmount'] ?? $data['amount'] ?? '?');
+        $order->add_order_note(sprintf(
+            'Waffo Pancake refund %s: %s %s (event %s).',
+            (string) ($data['refundStatus'] ?? substr($type, strlen('refund.'))),
+            $amount,
+            (string) ($data['currency'] ?? ''),
+            (string) ($event['eventId'] ?? '')
+        ));
+
+        if (!in_array($type, ['refund.failed', 'refund.succeeded'], true)) {
+            return;
+        }
+        $refund_ref = (string) ($data['refundTicketMerchantExternalId'] ?? '');
         $target = null;
         if ($refund_ref !== '' && method_exists($order, 'get_refunds')) {
             foreach ($order->get_refunds() as $refund) {
@@ -176,6 +185,20 @@ class Waffo_Order_Sync
             }
         }
 
+        if ($target && Refund_Entitlements::confirmed($target)) {
+            return;
+        }
+        if ($type === 'refund.succeeded') {
+            if ($target) {
+                Refund_Entitlements::confirm($order, $target);
+            }
+            return;
+        }
+        $this->roll_back_refund($order, $target);
+    }
+
+    private function roll_back_refund(object $order, ?object $target): void
+    {
         if ($target === null) {
             $order->add_order_note('Waffo Pancake refund failed, but the matching WooCommerce refund record was not found. Please review this order\'s refunds manually.');
             return;
@@ -184,7 +207,10 @@ class Waffo_Order_Sync
         $prior_status = (string) $target->get_meta(self::META_REFUND_PRIOR_STATUS);
         $refund_id = $target->get_id();
         $refund_amount = $target->get_amount();
-        $target->delete(true);
+        Refund_Entitlements::restore($order, $target);
+        if (!$target->delete(true)) {
+            throw new \RuntimeException('Could not remove the failed refund.');
+        }
         if (function_exists('wc_delete_shop_order_transients')) {
             wc_delete_shop_order_transients($order);
         }
@@ -212,7 +238,7 @@ class Waffo_Order_Sync
             ($this->log)(sprintf('Order sync skipped: WooCommerce order #%s not found', $wc_order_id));
             return null;
         }
-        if (!$this->is_pancake_order($order)) {
+        if (!$this->is_pancake_order($order) || !Checkout_Attempt::belongs_to_store($order)) {
             ($this->log)('Order sync skipped: order was not checked out with Waffo Pancake');
             return null;
         }
@@ -227,6 +253,6 @@ class Waffo_Order_Sync
     private function is_pancake_order(object $order): bool
     {
         return $order->get_payment_method() === Waffo_Settings::GATEWAY_ID
-            && $order->get_meta('_waffo_checkout_session_id') !== '';
+            && $order->get_meta(Checkout_Attempt::SESSION) !== '';
     }
 }

@@ -180,6 +180,7 @@ class Waffo_Api_Client_Test extends TestCase
                     return $decoded['productId'] === 'PROD_1'
                         && $decoded['currency'] === 'USD'
                         && $decoded['orderMerchantExternalId'] === 'wc_order_42'
+                        && $args['headers']['X-Idempotency-Key'] === 'attempt-1'
                         && $decoded['successUrl'] === 'https://shop.example.com/thank-you';
                 })
             )
@@ -196,7 +197,7 @@ class Waffo_Api_Client_Test extends TestCase
             'currency' => 'USD',
             'orderMerchantExternalId' => 'wc_order_42',
             'successUrl' => 'https://shop.example.com/thank-you',
-        ]);
+        ], 'attempt-1');
 
         $this->assertSame('https://pancake.waffo.ai/x', $result['checkoutUrl']);
     }
@@ -260,7 +261,8 @@ class Waffo_Api_Client_Test extends TestCase
         \WP_Mock::userFunction('wp_json_encode')
             ->andReturnUsing(fn ($value) => json_encode($value));
 
-        $body = '{"data":{"onetimeOrders":[{"id":"ORD_1","status":"completed","orderMerchantExternalId":"42","payments":[{"id":"PAY_failed","status":"failed"},{"id":"PAY_ok","status":"succeeded"}]}]}}';
+        \WP_Mock::userFunction('get_option')->andReturn(['environment' => 'test']);
+        $body = '{"data":{"onetimeOrders":[{"id":"ORD_1","storeId":"STO_1","testMode":true,"status":"completed","orderMerchantExternalId":"42\"}_injected","payments":[{"id":"PAY_failed","status":"failed"},{"id":"PAY_ok","status":"succeeded"}]}]}}';
 
         \WP_Mock::userFunction('wp_remote_post')
             ->once()

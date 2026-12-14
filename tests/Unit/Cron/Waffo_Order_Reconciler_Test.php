@@ -37,7 +37,7 @@ class Waffo_Order_Reconciler_Test extends TestCase
             ]);
 
         $sync = \Mockery::mock(Waffo_Order_Sync::class);
-        $sync->shouldReceive('mark_paid')->once()->with('42', 'PAY_ok', \Mockery::pattern('/reconcil/'))->andReturn(true);
+        $sync->shouldReceive('mark_paid')->once()->with('42', \Mockery::subset(['paymentId' => 'PAY_ok']), \Mockery::pattern('/reconcil/'))->andReturn(true);
 
         $this->assertSame('completed', $this->make_reconciler($client, $sync)->reconcile_one('42'));
     }
@@ -49,7 +49,7 @@ class Waffo_Order_Reconciler_Test extends TestCase
             ->andReturn(['id' => 'ORD_1', 'status' => 'canceled', 'payments' => []]);
 
         $sync = \Mockery::mock(Waffo_Order_Sync::class);
-        $sync->shouldReceive('mark_canceled')->once()->with('42', \Mockery::type('string'))->andReturn(true);
+        $sync->shouldReceive('mark_canceled')->once()->with('42', \Mockery::type('string'), null)->andReturn(true);
 
         $this->assertSame('canceled', $this->make_reconciler($client, $sync)->reconcile_one('42'));
     }
@@ -102,7 +102,7 @@ class Waffo_Order_Reconciler_Test extends TestCase
             ->andReturn(['id' => 'ORD_2', 'status' => 'completed', 'payments' => [['id' => 'PAY_2', 'status' => 'succeeded']]]);
 
         $sync = \Mockery::mock(Waffo_Order_Sync::class);
-        $sync->shouldReceive('mark_paid')->once()->with('2', 'PAY_2', \Mockery::any())->andReturn(true);
+        $sync->shouldReceive('mark_paid')->once()->with('2', \Mockery::subset(['paymentId' => 'PAY_2']), \Mockery::any())->andReturn(true);
 
         $result = $this->make_reconciler($client, $sync)->reconcile_many(['1', '2']);
 

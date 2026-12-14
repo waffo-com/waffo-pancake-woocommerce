@@ -19,13 +19,17 @@ class Waffo_Api_Client
         $this->clock = $clock ?? fn () => (int) round(microtime(true) * 1000);
     }
 
-    public function post(string $path, array $body): array
+    public function post(string $path, array $body, ?string $idempotency_key = null): array
     {
         $body_json = wp_json_encode($body);
 
+        $headers = $this->signed_headers('POST', $path, $body_json);
+        if ($idempotency_key !== null) {
+            $headers['X-Idempotency-Key'] = $idempotency_key;
+        }
         return $this->request('POST', $path, $body_json, [
             'method'  => 'POST',
-            'headers' => $this->signed_headers('POST', $path, $body_json),
+            'headers' => $headers,
             'body'    => $body_json,
             'timeout' => 15,
         ]);
@@ -42,9 +46,9 @@ class Waffo_Api_Client
     /**
      * 创建收银台checkout session，供process_payment真实实现调用以获取跳转用的hosted URL。
      */
-    public function create_checkout_session(array $payload): array
+    public function create_checkout_session(array $payload, string $attempt): array
     {
-        $response = $this->post('/v1/actions/checkout/create-session', $payload);
+        $response = $this->post('/v1/actions/checkout/create-session', $payload, $attempt);
         $session = $response['data'] ?? null;
         if (empty($session['sessionId']) || empty($session['checkoutUrl'])) {
             throw new Waffo_Api_Exception('Missing Waffo checkout session.');
@@ -79,17 +83,7 @@ class Waffo_Api_Client
         bool $test_mode,
         ?int $period
     ): int {
-        $result = $this->post('/v1/graphql', [
-            'query' => 'query SubscriptionPeriod($id: String!) { subscriptionOrder(id: $id) {'
-                . ' id storeId orderMerchantExternalId testMode currentPeriodNumber currentPeriodEnd } }',
-            'variables' => ['id' => $id],
-        ]);
-        $order = $result['data']['subscriptionOrder'] ?? [];
-        if (!empty($result['errors']) || $store === '' || ($order['id'] ?? null) !== $id
-            || ($order['storeId'] ?? null) !== $store || ($order['testMode'] ?? null) !== $test_mode
-            || ($order['orderMerchantExternalId'] ?? null) !== $external_id) {
-            throw new Waffo_Api_Exception('Could not verify the subscription order.');
-        }
+        $order = $this->subscription_order($id, $store, $external_id, $test_mode);
         if ($period !== null && ($order['currentPeriodNumber'] ?? 0) < $period) {
             throw new Waffo_Api_Exception('The subscription period is not available yet.');
         }
@@ -105,6 +99,22 @@ class Waffo_Api_Client
             }
         }
         throw new Waffo_Api_Exception('Missing or invalid subscription period end.');
+    }
+
+    public function subscription_order(string $id, string $store, string $external_id, bool $test_mode): array
+    {
+        $result = $this->post('/v1/graphql', [
+            'query' => 'query SubscriptionPeriod($id: String!) { subscriptionOrder(id: $id) {'
+                . ' id storeId orderMerchantExternalId status testMode currentPeriodNumber currentPeriodEnd } }',
+            'variables' => ['id' => $id],
+        ]);
+        $order = $result['data']['subscriptionOrder'] ?? [];
+        if (!empty($result['errors']) || $store === '' || ($order['id'] ?? null) !== $id
+            || ($order['storeId'] ?? null) !== $store || ($order['testMode'] ?? null) !== $test_mode
+            || ($order['orderMerchantExternalId'] ?? null) !== $external_id) {
+            throw new Waffo_Api_Exception('Could not verify the subscription order.');
+        }
+        return $order;
     }
 
     public function cancel_subscription(string $id): void
@@ -169,13 +179,14 @@ class Waffo_Api_Client
      * 使用GraphQL variables参数化传参，避免订单号里的特殊字符破坏query语法或引入注入风险。
      * 返回 null 表示未找到；GraphQL层错误（即使HTTP 200）抛 Waffo_Api_Exception。
      *
-     * @return array{id:string,status:string,orderMerchantExternalId?:string,payments:array<int,array{id:string,status:string}>}|null
+     * @return array|null
      */
     public function find_onetime_order_by_external_id(string $store_id, string $external_id): ?array
     {
         $query = 'query FindOrderByRef($storeId: String!, $ref: String!) {'
-            . ' onetimeOrders(storeId: $storeId, limit: 1, filter: { orderMerchantExternalId: { eq: $ref } }) {'
-            . ' id status orderMerchantExternalId payments { id status } } }';
+            . ' onetimeOrders(storeId: $storeId, limit: 2, filter: { orderMerchantExternalId: { eq: $ref } }) {'
+            . ' id storeId testMode status currency orderMerchantExternalId metadata'
+            . ' payments { id status pspAmountDetails { currency amount } } } }';
 
         $response = $this->post('/v1/graphql', [
             'query'     => $query,
@@ -188,7 +199,16 @@ class Waffo_Api_Client
         }
 
         $orders = $response['data']['onetimeOrders'] ?? [];
-        return $orders[0] ?? null;
+        if (!$orders) {
+            return null;
+        }
+        $order = $orders[0];
+        if (count($orders) !== 1 || ($order['storeId'] ?? null) !== $store_id
+            || ($order['orderMerchantExternalId'] ?? null) !== $external_id
+            || ($order['testMode'] ?? null) !== (\WaffoPancake\Waffo_Settings::environment() === 'test')) {
+            throw new Waffo_Api_Exception('Ambiguous or unrelated one-time order.');
+        }
+        return $order;
     }
 
     private function signed_headers(string $method, string $path, string $body): array

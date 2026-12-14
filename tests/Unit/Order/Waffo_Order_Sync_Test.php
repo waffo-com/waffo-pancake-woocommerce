@@ -26,6 +26,33 @@ class Fake_Order
         return in_array($this->status, (array) $statuses, true);
     }
 
+    public string $transaction = '';
+
+    public function get_transaction_id(): string
+    {
+        return $this->transaction;
+    }
+
+    public function get_date_paid(): ?int
+    {
+        return $this->has_status(['processing', 'completed']) ? 1 : null;
+    }
+
+    public function get_currency(): string
+    {
+        return 'USD';
+    }
+
+    public function get_total(): string
+    {
+        return '10.00';
+    }
+
+    public function save_meta_data(): void
+    {
+        $this->save();
+    }
+
     public function get_payment_method(): string
     {
         return $this->payment_method;
@@ -48,6 +75,8 @@ class Fake_Order
 
     public function payment_complete($transaction_id = ''): bool
     {
+        $this->transaction = $transaction_id;
+        $this->save();
         $this->completed_with_txn = $transaction_id;
         $this->status = 'processing';
         return true;
@@ -112,6 +141,27 @@ class Waffo_Order_Sync_Test extends TestCase
     private array $orders = [];
     private array $logs = [];
 
+    protected function setUp(): void
+    {
+        global $wpdb;
+        $wpdb = \Mockery::mock();
+        $wpdb->options = 'wp_options';
+        $wpdb->shouldReceive('prepare')->andReturn('query');
+        $wpdb->shouldReceive('get_var')->andReturn(null);
+        $wpdb->shouldReceive('query', 'delete')->andReturn(1);
+    }
+
+    protected function tearDown(): void
+    {
+        unset($GLOBALS['wpdb']);
+        \Mockery::close();
+    }
+
+    private function payment(string $id): array
+    {
+        return ['paymentId' => $id, 'paymentStatus' => 'succeeded', 'currency' => 'USD', 'chargedAmount' => '10'];
+    }
+
     private function make_sync(): Waffo_Order_Sync
     {
         return new Waffo_Order_Sync(
@@ -126,7 +176,7 @@ class Waffo_Order_Sync_Test extends TestCase
     {
         $this->orders['42'] = new Fake_Order('on-hold');
 
-        $result = $this->make_sync()->mark_paid('42', 'PAY_1', 'webhook order.completed');
+        $result = $this->make_sync()->mark_paid('42', $this->payment('PAY_1'), 'webhook order.completed');
 
         $this->assertTrue($result);
         $this->assertSame('PAY_1', $this->orders['42']->completed_with_txn);
@@ -139,9 +189,10 @@ class Waffo_Order_Sync_Test extends TestCase
     public function test_mark_paid_is_idempotent_for_already_paid_order(): void
     {
         $order = new Fake_Order('processing');
+        $order->transaction = 'PAY_1';
         $this->orders['42'] = $order;
 
-        $result = $this->make_sync()->mark_paid('42', 'PAY_1', 'cron');
+        $result = $this->make_sync()->mark_paid('42', $this->payment('PAY_1'), 'cron');
 
         // 已付款订单不再触发payment_complete（避免重复触发WC的付款完成钩子/邮件）
         $this->assertFalse($result);
@@ -157,15 +208,15 @@ class Waffo_Order_Sync_Test extends TestCase
         $order->meta['_waffo_payment_id'] = 'PAY_old';
         $this->orders['42'] = $order;
 
-        $this->make_sync()->mark_paid('42', 'PAY_new', 'cron');
+        $this->make_sync()->mark_paid('42', $this->payment('PAY_new'), 'cron');
 
         $this->assertSame('PAY_old', $order->meta['_waffo_payment_id']);
-        $this->assertSame(0, $order->saves);
+        $this->assertStringContainsString('conflicting transaction', $order->notes[0]);
     }
 
     public function test_mark_paid_returns_false_and_logs_when_order_missing(): void
     {
-        $result = $this->make_sync()->mark_paid('999', 'PAY_1', 'webhook');
+        $result = $this->make_sync()->mark_paid('999', $this->payment('PAY_1'), 'webhook');
 
         $this->assertFalse($result);
         $this->assertCount(1, $this->logs);
@@ -195,7 +246,7 @@ class Waffo_Order_Sync_Test extends TestCase
         $this->make_sync()->apply_webhook_event([
             'eventType' => 'order.completed',
             'eventId'   => 'PAY_1',
-            'data'      => ['orderMerchantExternalId' => '42', 'paymentId' => 'PAY_1'],
+            'data'      => ['orderMerchantExternalId' => '42'] + $this->payment('PAY_1'),
         ]);
 
         $this->assertSame('processing', $this->orders['42']->status);
@@ -322,7 +373,7 @@ class Waffo_Order_Sync_Test extends TestCase
         $this->orders['42'] = $order;
         $before = $order->meta;
         $sync = $this->make_sync();
-        $this->assertFalse($sync->mark_paid('42', 'PAY_1', 'cron'));
+        $this->assertFalse($sync->mark_paid('42', $this->payment('PAY_1'), 'cron'));
         $this->assertFalse($sync->mark_canceled('42', 'cron'));
         foreach (['order.completed', 'refund.succeeded', 'refund.failed', 'subscription.canceled'] as $type) {
             $sync->apply_webhook_event([

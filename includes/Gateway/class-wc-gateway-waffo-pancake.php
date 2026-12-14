@@ -4,6 +4,8 @@
 // 插件入口手动require_once、不能走Composer autoload，命名差异是有意为之。
 namespace WaffoPancake\Gateway;
 
+use WaffoPancake\Order\Checkout_Attempt;
+use WaffoPancake\Order\Order_Lock;
 use WaffoPancake\Subscription\Subscription_Checkout;
 
 if (!defined('ABSPATH')) {
@@ -28,10 +30,11 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
         self::$pending_refund_ref = null;
 
         $order = wc_get_order($args['order_id'] ?? 0);
-        if (!$order || $order->get_payment_method() !== 'waffo_pancake') {
+        if (empty($args['refund_payment']) || !$order || $order->get_payment_method() !== 'waffo_pancake') {
             return;
         }
 
+        \WaffoPancake\Order\Refund_Entitlements::capture($order, $refund);
         $ref = sprintf('wc_%d_%s', $order->get_id(), wp_generate_password(16, false));
         $refund->update_meta_data(\WaffoPancake\Order\Waffo_Order_Sync::META_REFUND_REF, $ref);
         $refund->update_meta_data(\WaffoPancake\Order\Waffo_Order_Sync::META_REFUND_PRIOR_STATUS, $order->get_status());
@@ -139,57 +142,8 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
 
     public function process_payment($order_id): array
     {
-        $order = wc_get_order($order_id);
-        if (!$order) {
-            wc_add_notice('Order not found.', 'error');
-            return ['result' => 'failure'];
-        }
-
         try {
-            $product = Checkout_Product::from_order($order);
-            if ($product instanceof \WP_Error) {
-                wc_add_notice($product->get_error_message(), 'error');
-                return ['result' => 'failure'];
-            }
-
-            $subscription_id = $product->period !== null ? Subscription_Checkout::for_order($order, $product->period) : null;
-            if ($subscription_id instanceof \WP_Error) {
-                wc_add_notice($subscription_id->get_error_message(), 'error');
-                return ['result' => 'failure'];
-            }
-
-            $client = $this->build_api_client();
-            $client->verify_product($product->id, \WaffoPancake\Waffo_Settings::store_id(), $product->period);
-            $payload = [
-                'productId'               => $product->id,
-                'allowPromotionCodes'     => false,
-                'currency'                => $order->get_currency(),
-                'orderMerchantExternalId' => (string) $order_id,
-                'buyerEmail'              => $order->get_billing_email(),
-                'successUrl'              => $this->get_return_url($order),
-                'priceSnapshot'           => [
-                    'amount'      => $this->build_price_snapshot_amount($order),
-                    'taxIncluded' => true,
-                    'taxCategory' => $this->get_option('waffo_tax_category', 'digital_goods'),
-                ],
-            ];
-            if ($subscription_id) {
-                $payload['withTrial'] = false;
-                $payload['metadata'] = ['wooCheckout' => wp_generate_uuid4()];
-            }
-            $session = $client->create_checkout_session($payload);
-            if ($subscription_id) {
-                $order->update_meta_data(Subscription_Checkout::SUBSCRIPTION, $subscription_id);
-                $order->update_meta_data(Subscription_Checkout::REFERENCE, $payload['metadata']['wooCheckout']);
-            }
-            $order->update_meta_data('_waffo_checkout_session_id', $session['sessionId']);
-            $order->set_status('on-hold', 'Awaiting Waffo Pancake payment confirmation.');
-            $order->save();
-
-            return [
-                'result'   => 'success',
-                'redirect' => $session['checkoutUrl'],
-            ];
+            return Order_Lock::run((int) $order_id, fn () => $this->start_checkout((int) $order_id));
         } catch (\WaffoPancake\Api\Waffo_Api_Exception $e) {
             $this->log_payment_error($order_id, sprintf(
                 '%s (status=%d, error_code=%s)',
@@ -209,6 +163,62 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
             wc_add_notice('Payment could not be started. Please try again or contact the store.', 'error');
             return ['result' => 'failure'];
         }
+    }
+
+    private function start_checkout(int $order_id): array
+    {
+        $order = wc_get_order($order_id);
+        if (!$order || !$order->has_status(['pending', 'failed']) || $order->get_date_paid()
+            || $order->get_payment_method() !== $this->id || $order->get_meta(Checkout_Attempt::SESSION)) {
+            wc_add_notice(__('Check your existing order before starting another payment.', 'waffo-pancake-for-woocommerce'), 'error');
+            return ['result' => 'failure'];
+        }
+
+        $product = Checkout_Product::from_order($order);
+        if ($product instanceof \WP_Error) {
+            wc_add_notice($product->get_error_message(), 'error');
+            return ['result' => 'failure'];
+        }
+
+        $subscription_id = $product->period !== null ? Subscription_Checkout::for_order($order, $product->period) : null;
+        if ($subscription_id instanceof \WP_Error) {
+            wc_add_notice($subscription_id->get_error_message(), 'error');
+            return ['result' => 'failure'];
+        }
+
+        $client = $this->build_api_client();
+        $client->verify_product($product->id, \WaffoPancake\Waffo_Settings::store_id(), $product->period);
+        $payload = [
+            'productId'               => $product->id,
+            'allowPromotionCodes'     => false,
+            'currency'                => $order->get_currency(),
+            'orderMerchantExternalId' => (string) $order_id,
+            'buyerEmail'              => $order->get_billing_email(),
+            'successUrl'              => $this->get_return_url($order),
+            'priceSnapshot'           => [
+                'amount'      => $this->build_price_snapshot_amount($order),
+                'taxIncluded' => true,
+                'taxCategory' => $this->get_option('waffo_tax_category', 'digital_goods'),
+            ],
+        ];
+        if ($subscription_id) {
+            $payload['withTrial'] = false;
+        }
+        $attempt = Checkout_Attempt::reserve($order, $payload);
+        $payload['metadata'] = ['wooCheckout' => $attempt];
+        $session = $client->create_checkout_session($payload, $attempt);
+        if ($subscription_id) {
+            $order->update_meta_data(Subscription_Checkout::SUBSCRIPTION, $subscription_id);
+            $order->update_meta_data(Subscription_Checkout::REFERENCE, $payload['metadata']['wooCheckout']);
+        }
+        $order->update_meta_data(Checkout_Attempt::SESSION, $session['sessionId']);
+        $order->set_status('on-hold', 'Awaiting Waffo Pancake payment confirmation.');
+        $order->save();
+
+        return [
+            'result'   => 'success',
+            'redirect' => $session['checkoutUrl'],
+        ];
     }
 
     private function log_payment_error(int $order_id, string $detail): void

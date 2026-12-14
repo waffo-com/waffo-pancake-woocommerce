@@ -4,7 +4,7 @@ Tags: payments, checkout, merchant of record, digital products, payment gateway
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.1.4
+Stable tag: 0.1.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -42,7 +42,7 @@ This plugin connects to the Waffo Pancake service, operated by Waffo, to create 
 * Before checkout, the plugin uses the Waffo Product ID to verify that the product is active in the configured store and matches the order type and, for subscriptions, the billing interval.
 * When a buyer places an order with this payment method, the plugin sends the Waffo Product ID, order currency and total amount, tax category, the WooCommerce order number, the buyer's billing email address and the store's order-received URL, to create a checkout session.
 * When the store manager issues a refund, the plugin sends the Waffo payment ID, refund amount, currency, refund reason and a refund reference.
-* Subscription checkout also sends a random reference to match notifications to the correct checkout. The plugin sends the Pancake subscription order ID to look up the exact billing period end and to request cancellation.
+* Each checkout also sends a random reference to match notifications to the correct checkout. The plugin sends the Pancake subscription order ID to look up the exact billing period end and to request cancellation.
 * Every 15 minutes, for one-time orders still awaiting payment, the plugin sends the Waffo Store ID and the WooCommerce order number to look up the payment status.
 * Every request includes the merchant's Waffo Merchant ID and a signature created with the merchant's private key. The private key itself is never sent.
 
@@ -68,7 +68,7 @@ Waffo terms and policies:
    * Environment: Test or Production. It must match the environment your API key was created in.
    * Merchant ID and Private Key: from Waffo Dashboard → API & Development.
    * Store ID (STO_xxx): from your Waffo store settings.
-4. In Waffo Dashboard → Settings → Webhooks, add an `http` webhook pointing to `https://your-store.example/wp-json/waffo-pancake/v1/webhook` and subscribe to at least `order.completed`, `refund.succeeded` and `refund.failed`.
+4. In Waffo Dashboard → Settings → Webhooks, add an `http` webhook pointing to `https://your-store.example/wp-json/waffo-pancake/v1/webhook` and subscribe to at least `checkout.expired`, `order.completed`, `refund.succeeded` and `refund.failed`.
 5. Edit each product you sell through Waffo and enter its Waffo Product ID (PROD_xxx) in the General tab.
 
 **Optional subscription setup (beta)**
@@ -99,13 +99,19 @@ For a cancellation at the end of the current period, WooCommerce uses the exact 
 
 = How do refunds work? =
 
-When you click Refund on an order, the plugin submits a refund request to Waffo and WooCommerce records the refund right away. Waffo processes the request asynchronously. If Waffo reports the refund as failed, the plugin removes that refund record from the order, restores the order status and adds an order note. Always check the Waffo Dashboard for the final refund result.
+When you click Refund on an order, the plugin submits a refund request to Waffo and WooCommerce records the refund right away. Waffo processes the request asynchronously. If Waffo reports the refund as failed, the plugin removes that refund record from the order, restores the order status and adds an order note. Download permissions removed by that refund are restored with the original usage and expiry. Check the final result in the Waffo Dashboard before requesting another refund.
 
 = The buyer paid but the order is still On hold. What should I check? =
 
-Make sure the webhook is registered in the Waffo Dashboard with the correct URL and that the Environment setting matches your API key. The Store ID must match the store in the notification. The background reconciliation job also checks unpaid one-time orders every 15 minutes. Enable Debug Log in the plugin settings and look at WooCommerce → Status → Logs (source `waffo_pancake`).
+Make sure the webhook is registered in the Waffo Dashboard with the correct URL and that the Environment setting matches your API key. The Store ID must match the store in the notification. Check order notes for a late charge or a mismatch in the total, currency or checkout reference. The background reconciliation job also checks unpaid one-time orders every 15 minutes. Enable Debug Log in the plugin settings and look at WooCommerce → Status → Logs (source `waffo_pancake`).
 
 == Changelog ==
+
+= 0.1.5 =
+* Verify the charge, currency and checkout reference before fulfilling one-time orders. Retry failed payment saves without repeating fulfillment.
+* Restore downloads after failed line-item refunds and preserve scheduled subscription access until full refunds succeed.
+* Prevent overlapping checkouts and cancel late activations after local subscription cancellation.
+* Close expired unpaid checkouts and rotate through outstanding orders during payment checks.
 
 = 0.1.4 =
 * Add optional fixed-price subscriptions (beta) with WooCommerce Subscriptions. New sign-ups are off by default.
@@ -131,6 +137,9 @@ Make sure the webhook is registered in the Waffo Dashboard with the correct URL 
 * First beta release: one-time payments through Waffo hosted checkout, signed webhooks, background reconciliation and refund requests.
 
 == Upgrade Notice ==
+
+= 0.1.5 =
+Add `checkout.expired` to your Pancake webhook. Check older failed refunds manually. Download recovery applies to refunds submitted after upgrading.
 
 = 0.1.4 =
 Subscriptions are optional and off by default. Install WooCommerce Subscriptions and test subscription webhooks before enabling sign-ups.

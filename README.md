@@ -15,7 +15,7 @@ is available for one-time payments.
 
 For a manual installation, download the ZIP from the WordPress.org page and upload it under **Plugins → Add New Plugin → Upload Plugin**. GitHub's source archives omit the Composer autoloader.
 
-## Supported in 0.1.4
+## Supported in 0.1.5
 
 - One linked simple product per order, including multiple units. Check out different products separately.
 - Classic and block checkout, WooCommerce discounts and High-Performance Order Storage (HPOS).
@@ -27,7 +27,12 @@ For one-time purchases, link each simple product to an active one-time product i
 
 > **Refunds** are processed asynchronously. WooCommerce records a submitted refund immediately.
 > If Pancake sends `refund.failed`, the plugin removes the failed refund record and restores the order status.
-> Check the final refund status in the Waffo Dashboard.
+> A failed line-item refund restores the remaining downloads and original expiry. A full refund of the latest subscription payment only ends pending-cancel access after confirmation.
+> Wait for the previous refund to finish and check the final result in the Waffo Dashboard.
+
+## Upgrading to 0.1.5
+
+Add `checkout.expired` to your existing Pancake webhook to close unpaid checkouts. Buyers can then start a new order. Check the order notes if a payment arrives after cancellation or the amount, currency or checkout reference differs. Review any older failed refunds manually. Download snapshots are taken when a new refund is submitted.
 
 ## What it does
 
@@ -54,7 +59,7 @@ Then register the webhook in Waffo Dashboard → Settings → Webhooks, channel
 https://your-store.example/wp-json/waffo-pancake/v1/webhook
 ```
 
-Subscribe at least to `order.completed`, `refund.succeeded` and `refund.failed`.
+Subscribe at least to `checkout.expired`, `order.completed`, `refund.succeeded` and `refund.failed`.
 Each WooCommerce product that uses this gateway needs its Waffo Product ID set
 in the product edit screen.
 
@@ -68,7 +73,7 @@ Keep production sign-ups disabled until you test on an isolated store. Turning o
 4. Under **WooCommerce → Settings → Payments → Waffo Pancake**, enable fixed-price subscriptions. Complete a test checkout and check the first transaction ID. Use [Test Mode](https://docs.waffo.ai/features/test-mode) to simulate a renewal, failure and recovery. Verify one WooCommerce order per charge. Cancel through WooCommerce and check the cancellation in Pancake.
 5. Check missed deliveries in the Pancake dashboard. Review the remote subscription before retrying a cancellation. Plan switches and changes to renewal amounts or dates are outside this integration.
 
-The gateway checks the linked product type and store before creating a session. For subscriptions it sends an opaque checkout reference in metadata, disables trials and hosted promotion codes and sends the Pancake subscription order ID when requesting cancellation. Pancake schedules the charges. WooCommerce records payments and uses the exact billing period end returned by the Pancake API to schedule access after cancellation. The 15-minute order check only covers one-time payments.
+The gateway checks the linked product type and store before creating a session. Every checkout includes a unique reference. For subscriptions the gateway disables trials and hosted promotion codes and sends the Pancake subscription order ID when requesting cancellation. Pancake schedules the charges. WooCommerce records payments and uses the exact billing period end returned by the Pancake API to schedule access after cancellation. The 15-minute order check only covers one-time payments.
 
 ## Requirements
 
@@ -80,12 +85,14 @@ Merging into `main` does not publish a release. To publish a tested revision:
 
 1. Update the plugin header, `WAFFO_PANCAKE_WC_VERSION`, the stable tag and the changelog in `readme.txt`.
 2. Run [Publish to WordPress.org](https://github.com/waffo-com/waffo-pancake-woocommerce/actions/workflows/publish-wordpress.yml) on `main` with the version and **dry run** selected. Review the SVN changes.
-3. Push the matching Git tag (for example, `v0.1.4`). The workflow checks the version, runs PHPUnit, builds with production dependencies, publishes to SVN and verifies the tagged files.
+3. Push the matching Git tag (for example, `v0.1.5`). The workflow checks the version, runs PHPUnit and the WooCommerce integration suites, builds with production dependencies, publishes to SVN and verifies the tagged files.
 4. Verify the public listing and downloadable ZIP. A GitHub Release and its ZIP attachment are separate from the WordPress.org workflow.
 
 For screenshots, icons and listing text only, update `.wordpress-org/` and `readme.txt` on `main`, then run [Update WordPress.org listing](https://github.com/waffo-com/waffo-pancake-woocommerce/actions/workflows/update-wordpress-listing.yml) for the existing stable version.
 
 ## Development
+
+CI tests a production build on WordPress and WooCommerce with MySQL. The subscription suite uses the public Subscriptions Core with simulated gateway eligibility. Test the commercial extension separately before enabling sign-ups.
 
 ```bash
 composer install
@@ -95,6 +102,7 @@ vendor/bin/phpunit
 On a disposable WordPress installation with WooCommerce and this build active, run the following from the repository root. The scripts create fixture orders and suppress email. The subscription test requires the extension and uses simulated API responses.
 
 ```bash
+wp eval-file tests/Integration/reconciliation.php --path=/path/to/wordpress
 wp eval-file tests/Integration/webhook-authorization.php --path=/path/to/wordpress
 wp eval-file tests/Integration/checkout.php --path=/path/to/wordpress
 wp eval-file tests/Integration/subscriptions.php --path=/path/to/wordpress

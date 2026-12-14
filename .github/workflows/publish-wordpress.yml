@@ -24,7 +24,10 @@ concurrency:
   queue: max
 
 jobs:
+  integration:
+    uses: ./.github/workflows/integration.yml
   publish:
+    needs: integration
     if: ${{ (github.event_name == 'push' && !github.event.deleted) || github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15

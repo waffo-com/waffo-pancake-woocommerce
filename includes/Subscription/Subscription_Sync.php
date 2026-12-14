@@ -2,7 +2,10 @@
 namespace WaffoPancake\Subscription;
 
 use WaffoPancake\Money\Waffo_Money;
+use WaffoPancake\Order\Checkout_Attempt;
+use WaffoPancake\Order\Order_Lock;
 use WaffoPancake\Order\Order_Status_Mapper;
+use WaffoPancake\Order\Payment_Confirmation;
 use WaffoPancake\Order\Waffo_Order_Sync;
 use WaffoPancake\Waffo_Settings;
 
@@ -16,32 +19,21 @@ final class Subscription_Sync
 
     public static function apply(\WC_Order $parent, array $event): void
     {
-        $data = $event['data'];
-        $reference = $parent->get_meta(Subscription_Checkout::REFERENCE);
-        if (!$reference || ($data['orderMetadata']['wooCheckout'] ?? '') !== $reference
-            || !is_string($data['orderId'] ?? null) || $data['orderId'] === '') {
-            return;
-        }
-
-        // Charge and lifecycle events can arrive concurrently in either order.
-        $key = 'waffo_subscription_lock_' . $parent->get_id();
-        $lease = (int) get_option($key, 0);
-        if ($lease && $lease < time()) {
-            delete_option($key);
-        }
-        if (!add_option($key, time() + 120, '', false)) {
-            throw new \RuntimeException('Subscription update in progress. Retry delivery.');
-        }
-        try {
-            self::sync(wc_get_order($parent->get_id()), $event);
-        } finally {
-            delete_option($key);
-        }
+        $id = $parent->get_id();
+        Order_Lock::run($id, static fn () => self::sync(wc_get_order($id), $event));
     }
 
     private static function sync(\WC_Order $parent, array $event): void
     {
         $data = $event['data'];
+        $reference = $parent->get_meta(Subscription_Checkout::REFERENCE);
+        if (!$reference || ($data['orderMetadata']['wooCheckout'] ?? '') !== $reference
+            || !Checkout_Attempt::matches($parent, $reference) || !Checkout_Attempt::belongs_to_store($parent)
+            || $parent->get_payment_method() !== Waffo_Settings::GATEWAY_ID
+            || !is_string($data['orderId'] ?? null) || $data['orderId'] === '') {
+            return;
+        }
+
         $type = $event['eventType'];
         $is_charge = $type === 'subscription.payment_succeeded';
         $status = Order_Status_Mapper::for_event($type);
@@ -56,11 +48,22 @@ final class Subscription_Sync
         }
         $remote = $subscription->get_meta(self::REMOTE_ID);
         if ($remote && $remote !== $data['orderId']) {
+            if ($is_charge) {
+                Payment_Confirmation::review($parent, $data['paymentId'] ?? null, 'different subscription order');
+            }
+            return;
+        }
+        if ($subscription->has_status(['cancelled', 'expired'])) {
+            if ($is_charge) {
+                Payment_Confirmation::review($parent, $data['paymentId'] ?? null, 'subscription already ended');
+            }
+            if ($subscription->has_status('cancelled')) {
+                Subscription_Cancellation::reconcile($subscription, $data['orderId']);
+            }
             return;
         }
         $at = self::timestamp($event['timestamp'] ?? '');
-        if (!$is_charge && (!$at || $at < (int) $subscription->get_meta(self::UPDATED)
-            || $subscription->has_status(['cancelled', 'expired']))) {
+        if (!$is_charge && (!$at || $at < (int) $subscription->get_meta(self::UPDATED))) {
             return;
         }
 
@@ -157,10 +160,6 @@ final class Subscription_Sync
         if (($data['currency'] ?? '') !== $currency || !is_numeric($amount)
             || Waffo_Money::from_order_total($amount, $currency) !== Waffo_Money::from_order_total($subscription->get_total(), $currency)) {
             throw new \RuntimeException('Subscription payment currency or total mismatch.');
-        }
-        if ($subscription->has_status(['cancelled', 'expired'])) {
-            $parent->add_order_note('A payment notification arrived after cancellation. Review the charge in Pancake.');
-            return;
         }
         $order = self::payment_order($parent, $subscription, $period);
         $previous = $order->get_meta(Waffo_Order_Sync::META_PAYMENT_ID);

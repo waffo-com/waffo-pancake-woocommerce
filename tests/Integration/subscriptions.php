@@ -36,10 +36,11 @@ add_filter('pre_http_request', static function ($pre, $args, $url) use (&$reques
             ? ['subscriptionOrder' => [
                 'id' => $body['variables']['id'], 'storeId' => 'STO_demo', 'testMode' => true,
                 'orderMerchantExternalId' => (string) $id, 'currentPeriodNumber' => $period_number,
-                'currentPeriodEnd' => $period_end,
+                'currentPeriodEnd' => $period_end, 'status' => 'active',
             ]]
             : ['product' => ['id' => 'PROD_demo', 'storeId' => 'STO_demo', 'status' => 'active', 'billingPeriod' => 'monthly']],
-        '/v1/actions/checkout/create-session' => ['sessionId' => 'cs_demo', 'checkoutUrl' => 'https://example.test/pay'],
+        '/v1/actions/checkout/create-session' => ['sessionId' => 'cs_' . wp_generate_uuid4(), 'checkoutUrl' => 'https://example.test/pay'],
+        '/v1/actions/refund-ticket/create-ticket' => ['ticket' => ['id' => 'TKT_demo', 'status' => 'processing']],
         '/v1/actions/subscription-order/cancel-order' => ['status' => 'canceling', 'orderId' => 'ORD_demo'],
         default => throw new RuntimeException('Unexpected endpoint'),
     };
@@ -65,23 +66,27 @@ foreach (['trial_length' => 7, 'sign_up_fee' => 2, 'length' => 12, 'period_inter
     $unsupported->update_meta_data('_subscription_' . $term, $value);
     $check(is_wp_error(Subscription_Checkout::product_period($unsupported, 1)), 'Unsupported term rejected: ' . $term);
 }
-$order = wc_create_order(['customer_id' => 1]);
-$order->set_currency('USD');
-$order->set_billing_email('integration@example.test');
-$order->set_payment_method($gateway);
-$order->add_product($item, 1);
-$order->calculate_totals();
-$order->save();
-$id = $order->get_id();
-$sub = wcs_create_subscription(['order_id' => $id, 'billing_period' => 'month', 'billing_interval' => 1]);
-$check(!is_wp_error($sub), 'Created WCS record');
-$sub->set_payment_method($gateway);
-$sub->set_requires_manual_renewal(false);
-$sub->add_product($item, 1);
-$sub->calculate_totals();
-$sub->update_dates(['next_payment' => gmdate('Y-m-d H:i:s', strtotime('+1 month'))]);
-$sub->save();
-$sid = $sub->get_id();
+$signup = static function () use ($item, $gateway, $check) {
+    $order = wc_create_order(['customer_id' => 1]);
+    $order->set_currency('USD');
+    $order->set_billing_email('integration@example.test');
+    $order->set_payment_method($gateway);
+    $order->add_product($item, 1);
+    $order->calculate_totals();
+    $order->save();
+    $id = $order->get_id();
+    $sub = wcs_create_subscription(['order_id' => $id, 'billing_period' => 'month', 'billing_interval' => 1]);
+    $check(!is_wp_error($sub), 'Created WCS record');
+    $sub->set_payment_method($gateway);
+    $sub->set_requires_manual_renewal(false);
+    $sub->add_product($item, 1);
+    $sub->calculate_totals();
+    $sub->update_dates(['next_payment' => gmdate('Y-m-d H:i:s', strtotime('+1 month'))]);
+    $sub->save();
+    $sid = $sub->get_id();
+    return [$order, $sub, $id, $sid];
+};
+[$order, $sub, $id, $sid] = $signup();
 $order->set_payment_method('cod');
 $check(is_wp_error(Subscription_Checkout::for_order($order, 'monthly')), 'Another gateway owns the parent order');
 $order->set_payment_method($gateway);
@@ -91,14 +96,25 @@ $check($gateway->process_payment($id)['result'] === 'failure' && !$requests, 'An
 wc_clear_notices();
 $sub->set_payment_method($gateway);
 $sub->save();
+$overlap = static function ($response, $args, $url) use ($id, $gateway, &$second) {
+    if (str_ends_with($url, '/checkout/create-session') && !isset($second)) {
+        $second = true;
+        $second = $gateway->process_payment($id);
+    }
+    return $response;
+};
+add_filter('pre_http_request', $overlap, 12, 3);
 $result = $gateway->process_payment($id);
+remove_filter('pre_http_request', $overlap, 12);
+$check($second['result'] === 'failure', 'Overlapping session creation blocked');
+wc_clear_notices();
 $check($result['result'] === 'success', 'Subscription checkout');
 $path = '/v1/actions/checkout/create-session';
 $payload = $requests[$path][0];
 $check($payload['withTrial'] === false && $payload['allowPromotionCodes'] === false && $payload['priceSnapshot']['amount'] === '16.00', 'No overrides for fixed price');
 $check($gateway->process_payment($id)['result'] === 'failure' && count($requests[$path]) === 1, 'Duplicate checkout blocked');
 $sync = new Waffo_Order_Sync(static fn ($order_id) => wc_get_order($order_id));
-$send = static function ($type, $period, $time, $extra = []) use ($sync, $id, $payload) {
+$send = static function ($type, $period, $time, $extra = []) use ($sync, &$id, &$payload) {
     $sync->apply_webhook_event([
         'eventType' => 'subscription.' . $type,
         'timestamp' => gmdate('c', $time),
@@ -174,6 +190,47 @@ $check($scheduled_end() === strtotime($period_end), 'Local cancellation preserve
 wcs_get_subscription($sid)->update_dates(['end' => $next . ' 00:00:00']);
 $send('canceling', 2, $now + 6, ['currentPeriodEnd' => $next]);
 $check(wcs_get_subscription($sid)->get_time('end') === strtotime($period_end) && $scheduled_end() === strtotime($period_end), 'Canceling event repairs an existing midnight task');
+$refund = wc_create_refund(['order_id' => $renewal->get_id(), 'amount' => '16.00', 'refund_payment' => true]);
+$check(!is_wp_error($refund) && $scheduled_end() === strtotime($period_end), 'Refund pending preserves the paid-through task');
+$sync->apply_webhook_event(['eventType' => 'refund.failed', 'data' => [
+    'orderMerchantExternalId' => (string) $id, 'paymentId' => 'PAY_2', 'periodNumber' => 2,
+    'refundTicketMerchantExternalId' => $refund->get_meta(Waffo_Order_Sync::META_REFUND_REF),
+]]);
+$check(wc_get_order($renewal->get_id())->is_paid() && wcs_get_subscription($sid)->has_status('pending-cancel')
+    && $scheduled_end() === strtotime($period_end), 'Failed renewal refund keeps original access and cancellation');
 $send('canceled', 2, $now + 7);
 $send('activated', 1, $now, ['currentPeriodEnd' => gmdate('Y-m-d', strtotime('+1 month'))]);
 $check(wcs_get_subscription($sid)->has_status('cancelled') && count($requests[$cancel_path]) === 1, 'Terminal cancellation stays final');
+
+$period_number = 1;
+$requests[$cancel_path] = [];
+[, , $id, $sid] = $signup();
+$gateway->process_payment($id);
+$payload = end($requests[$path]);
+wcs_get_subscription($sid)->update_status('cancelled');
+$send('payment_succeeded', 1, $now);
+$send('activated', 1, $now + 1);
+$check(count($requests[$cancel_path]) === 1 && wcs_get_subscription($sid)->has_status('cancelled')
+    && !wc_get_order($id)->is_paid(), 'Late activation after cancellation stops billing once without fulfillment');
+$check((bool) wc_get_order($id)->get_meta('_waffo_payment_review'), 'Late first charge requires manual review');
+
+[, , $id, $sid] = $signup();
+$gateway->process_payment($id);
+$sync->apply_webhook_event(['eventType' => 'checkout.expired', 'data' => [
+    'sessionId' => wc_get_order($id)->get_meta('_waffo_checkout_session_id'), 'status' => 'expired', 'orderId' => null,
+]]);
+$check(wc_get_order($id)->has_status('cancelled') && wcs_get_subscription($sid)->has_status('cancelled')
+    && count($requests[$cancel_path]) === 1, 'Unpaid session expires without sending a remote cancellation');
+
+[, , $id, $sid] = $signup();
+$gateway->process_payment($id);
+$payload = end($requests[$path]);
+$send('payment_succeeded', 1, $now);
+$send('canceling', 1, $now + 1);
+$refund = wc_create_refund(['order_id' => $id, 'amount' => '16.00', 'refund_payment' => true]);
+$check(!is_wp_error($refund) && wcs_get_subscription($sid)->has_status('pending-cancel'), 'Full refund waits for final outcome');
+$sync->apply_webhook_event(['eventType' => 'refund.succeeded', 'data' => [
+    'orderMerchantExternalId' => (string) $id, 'paymentId' => 'PAY_1', 'periodNumber' => 1,
+    'refundTicketMerchantExternalId' => $refund->get_meta(Waffo_Order_Sync::META_REFUND_REF),
+]]);
+$check(wcs_get_subscription($sid)->has_status('cancelled'), 'Confirmed full refund releases the WCS cancellation');

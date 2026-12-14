@@ -2,7 +2,6 @@
 namespace WaffoPancake\Cron;
 
 use WaffoPancake\Api\Waffo_Api_Client;
-use WaffoPancake\Api\Waffo_Api_Exception;
 use WaffoPancake\Order\Waffo_Order_Sync;
 
 /**
@@ -41,13 +40,16 @@ class Waffo_Order_Reconciler
     public function reconcile_one(string $wc_order_id): ?string
     {
         try {
-            $order = $this->client->find_onetime_order_by_external_id($this->store_id, $wc_order_id);
-        } catch (Waffo_Api_Exception $e) {
-            // 单个订单查询失败不应中断整批轮询，留给下一次Cron周期重试
+            return $this->reconcile($wc_order_id);
+        } catch (\Throwable $e) {
             ($this->log)(sprintf('Reconcile failed for WC order #%s: %s', $wc_order_id, $e->getMessage()));
             return null;
         }
+    }
 
+    private function reconcile(string $wc_order_id): ?string
+    {
+        $order = $this->client->find_onetime_order_by_external_id($this->store_id, $wc_order_id);
         if ($order === null) {
             ($this->log)(sprintf('Reconcile: no Waffo order found for WC order #%s (store %s)', $wc_order_id, $this->store_id));
             return null;
@@ -55,10 +57,14 @@ class Waffo_Order_Reconciler
 
         $status = (string) ($order['status'] ?? '');
 
+        $metadata = $order['metadata'] ?? [];
+        if (is_string($metadata)) {
+            $metadata = json_decode($metadata, true);
+        }
         if ($status === 'completed') {
-            $this->sync->mark_paid($wc_order_id, $this->succeeded_payment_id($order), 'cron reconcile');
+            $this->sync->mark_paid($wc_order_id, $this->payment($order) + ['orderMetadata' => $metadata], 'cron reconcile');
         } elseif ($status === 'canceled') {
-            $this->sync->mark_canceled($wc_order_id, 'checkout expired or canceled (cron reconcile)');
+            $this->sync->mark_canceled($wc_order_id, 'checkout expired or canceled (cron reconcile)', $metadata['wooCheckout'] ?? null);
         }
 
         return $status !== '' ? $status : null;
@@ -77,13 +83,19 @@ class Waffo_Order_Reconciler
         return $results;
     }
 
-    private function succeeded_payment_id(array $order): ?string
+    private function payment(array $order): array
     {
-        foreach ($order['payments'] ?? [] as $payment) {
-            if (($payment['status'] ?? '') === 'succeeded' && !empty($payment['id'])) {
-                return (string) $payment['id'];
-            }
+        $charges = array_values(array_filter($order['payments'] ?? [], static fn ($p) => ($p['status'] ?? '') === 'succeeded'));
+        if (count($charges) !== 1) {
+            return [];
         }
-        return null;
+        $charge = $charges[0];
+        $details = $charge['pspAmountDetails'] ?? [];
+        return [
+            'paymentId' => $charge['id'] ?? null,
+            'paymentStatus' => $charge['status'],
+            'currency' => $details['currency'] ?? null,
+            'chargedAmount' => $details['amount'] ?? null,
+        ];
     }
 }
