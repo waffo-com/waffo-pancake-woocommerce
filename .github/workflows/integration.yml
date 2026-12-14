@@ -42,12 +42,17 @@ jobs:
           composer --working-dir="$plugin" install --no-dev --no-interaction --prefer-dist --optimize-autoloader
           cd "$site"
           wp config create --dbname=wordpress --dbuser=root --dbpass=integration --dbhost=127.0.0.1:3306
-          wp config set WP_DEBUG true --raw
           wp config set DISABLE_WP_CRON true --raw
           wp core install --url=https://example.test --title=Integration --admin_user=testadmin \
             --admin_password="$(openssl rand -hex 24)" --admin_email=admin@example.test --skip-email
-          wp plugin install woocommerce --version=11.3.2 --activate
+          wp plugin install woocommerce --version=11.3.2
+          wp plugin activate woocommerce
+          wp plugin is-active woocommerce
+          wp eval 'WC_Install::install();'
           wp plugin activate waffo-pancake-for-woocommerce
+          wp plugin is-active waffo-pancake-for-woocommerce
+          wp config set WP_DEBUG true --raw
+          wp eval 'if (!defined("WAFFO_PANCAKE_WC_VERSION")) { WP_CLI::error("Gateway did not load."); }'
           mkdir -p wp-content/mu-plugins
           echo "<?php add_filter('pre_wp_mail', '__return_true');" > wp-content/mu-plugins/no-mail.php
       - name: Test checkout, signed notifications, failed refunds and reconciliation
