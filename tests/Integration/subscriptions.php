@@ -24,7 +24,8 @@ $check = static function ($ok, $name) {
 $requests = [];
 $period_end = gmdate('Y-m-d', strtotime('+1 month')) . 'T06:17:05.000Z';
 $period_number = 1;
-add_filter('pre_http_request', static function ($pre, $args, $url) use (&$requests, &$period_end, &$period_number, &$id) {
+$remote_status = 'active';
+add_filter('pre_http_request', static function ($pre, $args, $url) use (&$requests, &$period_end, &$period_number, &$id, &$remote_status) {
     if (!str_starts_with($url, Waffo_Settings::API_BASE_URL)) {
         return new WP_Error('unexpected_request', 'No network in the integration test');
     }
@@ -36,7 +37,7 @@ add_filter('pre_http_request', static function ($pre, $args, $url) use (&$reques
             ? ['subscriptionOrder' => [
                 'id' => $body['variables']['id'], 'storeId' => 'STO_demo', 'testMode' => true,
                 'orderMerchantExternalId' => (string) $id, 'currentPeriodNumber' => $period_number,
-                'currentPeriodEnd' => $period_end, 'status' => 'active',
+                'currentPeriodEnd' => $period_end, 'status' => $remote_status,
             ]]
             : ['product' => ['id' => 'PROD_demo', 'storeId' => 'STO_demo', 'status' => 'active', 'billingPeriod' => 'monthly']],
         '/v1/actions/checkout/create-session' => ['sessionId' => 'cs_' . wp_generate_uuid4(), 'checkoutUrl' => 'https://example.test/pay'],
@@ -208,6 +209,15 @@ $requests[$cancel_path] = [];
 $gateway->process_payment($id);
 $payload = end($requests[$path]);
 wcs_get_subscription($sid)->update_status('cancelled');
+add_filter('pre_http_request', $fail, 15);
+try {
+    $send('payment_succeeded', 1, $now);
+    throw new LogicException('A failed remote lookup must be retryable');
+} catch (WaffoPancake\Api\Waffo_Api_Exception $error) {
+    $check(!wc_get_order($id)->is_paid() && !$requests[$cancel_path], 'No fulfillment or cancellation before verifying a late charge');
+} finally {
+    remove_filter('pre_http_request', $fail, 15);
+}
 $send('payment_succeeded', 1, $now);
 $send('activated', 1, $now + 1);
 $check(count($requests[$cancel_path]) === 1 && wcs_get_subscription($sid)->has_status('cancelled')
@@ -221,6 +231,12 @@ $sync->apply_webhook_event(['eventType' => 'checkout.expired', 'data' => [
 ]]);
 $check(wc_get_order($id)->has_status('cancelled') && wcs_get_subscription($sid)->has_status('cancelled')
     && count($requests[$cancel_path]) === 1, 'Unpaid session expires without sending a remote cancellation');
+$payload = end($requests[$path]);
+$remote_status = 'canceling';
+$send('activated', 1, $now);
+$check(count($requests[$cancel_path]) === 1 && wcs_get_subscription($sid)->has_status('cancelled'),
+    'Already canceling remote subscription receives no duplicate request');
+$remote_status = 'active';
 
 [, , $id, $sid] = $signup();
 $gateway->process_payment($id);

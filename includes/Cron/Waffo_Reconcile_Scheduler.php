@@ -1,7 +1,10 @@
 <?php
 namespace WaffoPancake\Cron;
 
+use Automattic\WooCommerce\Utilities\OrderUtil;
+use WaffoPancake\Order\Checkout_Attempt;
 use WaffoPancake\Order\Waffo_Order_Sync;
+use WaffoPancake\Subscription\Subscription_Checkout;
 use WaffoPancake\Waffo_Settings;
 
 /**
@@ -111,36 +114,47 @@ class Waffo_Reconcile_Scheduler
      */
     private static function find_orders_awaiting_payment(): array
     {
-        $now = time();
-
         $page = max(1, (int) get_option(self::PAGE, 1));
-        $query = [
-            'type'           => 'shop_order',
-            'status'         => ['on-hold', 'pending'],
-            'payment_method' => Waffo_Settings::GATEWAY_ID,
-            'limit'          => self::BATCH_SIZE,
-            'orderby'        => 'ID',
-            'order'          => 'ASC',
-            'date_created'   => ($now - self::MAX_AGE_SECONDS) . '...' . ($now - self::MIN_AGE_SECONDS),
-            'return'         => 'ids',
-            // 只对账真正发起过Waffo结账的订单（process_payment成功创建session后才会写这个meta）
-            'meta_query'     => [
-                [
-                    'key'     => \WaffoPancake\Subscription\Subscription_Checkout::SUBSCRIPTION,
-                    'compare' => 'NOT EXISTS',
-                ],
-                [
-                    'key'     => \WaffoPancake\Order\Checkout_Attempt::SESSION,
-                    'compare' => 'EXISTS',
-                ],
-            ],
-        ];
-        $orders = wc_get_orders($query + ['offset' => ($page - 1) * self::BATCH_SIZE]);
+        $orders = self::batch(($page - 1) * self::BATCH_SIZE);
         if (!$orders && $page > 1) {
             $page = 1;
-            $orders = wc_get_orders($query);
+            $orders = self::batch(0);
         }
         update_option(self::PAGE, count($orders) === self::BATCH_SIZE ? $page + 1 : 1, false);
         return array_map('strval', $orders);
+    }
+
+    private static function batch(int $offset): array
+    {
+        $now = time();
+        $from = $now - self::MAX_AGE_SECONDS;
+        $to = $now - self::MIN_AGE_SECONDS;
+        $query = [
+            'offset' => $offset,
+            'orderby' => 'ID',
+            'order' => 'ASC',
+            'meta_query' => [
+                ['key' => Subscription_Checkout::SUBSCRIPTION, 'compare' => 'NOT EXISTS'],
+                ['key' => Checkout_Attempt::SESSION, 'compare' => 'EXISTS'],
+            ],
+        ];
+        if (OrderUtil::custom_orders_table_usage_is_enabled()) {
+            return wc_get_orders($query + [
+                'type' => 'shop_order', 'status' => ['on-hold', 'pending'],
+                'payment_method' => Waffo_Settings::GATEWAY_ID, 'date_created' => "$from...$to",
+                'limit' => self::BATCH_SIZE, 'return' => 'ids',
+            ]);
+        }
+
+        // WooCommerce only supports meta_query on HPOS. Legacy orders are WordPress posts.
+        $query['meta_query'][] = ['key' => '_payment_method', 'value' => Waffo_Settings::GATEWAY_ID];
+        return get_posts($query + [
+            'post_type' => 'shop_order', 'post_status' => ['wc-on-hold', 'wc-pending'],
+            'numberposts' => self::BATCH_SIZE, 'fields' => 'ids',
+            'date_query' => [[
+                'column' => 'post_date_gmt', 'inclusive' => true,
+                'after' => gmdate('Y-m-d H:i:s', $from), 'before' => gmdate('Y-m-d H:i:s', $to),
+            ]],
+        ]);
     }
 }

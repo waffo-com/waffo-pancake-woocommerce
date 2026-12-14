@@ -197,6 +197,10 @@ foreach (['9.95', '4.00'] as $amount) {
         'orderMerchantExternalId' => (string) $id, 'paymentId' => 'PAY_' . $id,
         'refundTicketMerchantExternalId' => $refund->get_meta(Waffo_Order_Sync::META_REFUND_REF),
     ]];
+    if ($amount === '4.00') {
+        $another = wc_create_refund(['order_id' => $id, 'amount' => '1.00', 'refund_payment' => true]);
+        $check(is_wp_error($another) && count(wc_get_order($id)->get_refunds()) === 1, 'Overlapping refund cannot replace the original grant');
+    }
     $sync->apply_webhook_event($event);
     $sync->apply_webhook_event($event);
     $check(wc_get_order($id)->is_paid() && count($grants()) === 1, "Failed refund $amount restores one permission");

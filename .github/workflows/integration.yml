@@ -46,9 +46,12 @@ jobs:
           wp core install --url=https://example.test --title=Integration --admin_user=testadmin \
             --admin_password="$(openssl rand -hex 24)" --admin_email=admin@example.test --skip-email
           wp plugin install woocommerce --version=11.3.2
+          # WooCommerce reads the empty attribute list before its first activation creates the table.
+          wp eval 'set_transient("wc_attribute_taxonomies", [], 60);'
           wp plugin activate woocommerce
           wp plugin is-active woocommerce
-          wp eval 'WC_Install::install();'
+          wp eval 'WC_Install::install(); delete_transient("wc_attribute_taxonomies");'
+          wp eval 'global $wpdb; if (null === $wpdb->get_var("SELECT COUNT(*) FROM wp_woocommerce_attribute_taxonomies")) { WP_CLI::error("WooCommerce schema missing."); }'
           wp plugin activate waffo-pancake-for-woocommerce
           wp plugin is-active waffo-pancake-for-woocommerce
           wp config set WP_DEBUG true --raw
