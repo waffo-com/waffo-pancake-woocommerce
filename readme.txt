@@ -25,7 +25,7 @@ Waffo Pancake acts as the Merchant of Record and handles payment processing and 
 
 **Current limitations**
 
-* One-time payments for simple products only. Subscriptions and variable products are not supported yet.
+* Check out one linked simple product at a time. Use separate orders for different products. Subscriptions and variable products are not supported yet.
 * Each WooCommerce product must be linked to a Waffo product by entering its Waffo Product ID.
 * Prices are assumed to include tax (WooCommerce setting "Prices entered with tax" = Yes).
 
@@ -59,13 +59,19 @@ Waffo terms and policies:
 == Installation ==
 
 1. Install and activate WooCommerce.
-2. Install this plugin from Plugins → Add New, or upload the plugin zip, then activate it.
+2. Go to Plugins → Add New Plugin, search for "Waffo Pancake", click Install Now and then Activate.
 3. Go to WooCommerce → Settings → Payments → Waffo Pancake and fill in:
    * Environment: Test or Production. It must match the environment your API key was created in.
    * Merchant ID and Private Key: from Waffo Dashboard → API & Development.
    * Store ID (STO_xxx): from your Waffo store settings.
 4. In Waffo Dashboard → Settings → Webhooks, add an `http` webhook pointing to `https://your-store.example/wp-json/waffo-pancake/v1/webhook` and subscribe to at least `order.completed`, `refund.succeeded` and `refund.failed`.
 5. Edit each product you sell through Waffo and enter its Waffo Product ID (PROD_xxx) in the General tab.
+
+== Screenshots ==
+
+1. Enable Waffo Pancake in WooCommerce → Settings → Payments. Choose Test and enter your merchant credentials and Store ID.
+2. Link a simple product by entering its Waffo Product ID under Product data → General.
+3. Customers select Waffo Pancake at checkout and place the order to continue to the hosted payment page.
 
 == Frequently Asked Questions ==
 

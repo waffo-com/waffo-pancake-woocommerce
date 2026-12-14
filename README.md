@@ -5,20 +5,19 @@ Merchant of Record for software and digital products. Buyers are redirected to
 the Waffo hosted checkout; order state is driven by signed webhooks, with a
 polling fallback.
 
-> 🧪 **Status: beta.** Not yet on WordPress.org — install the zip
-> from [GitHub Releases](https://github.com/waffo-com/waffo-pancake-woocommerce/releases).
-
 ## Installation
 
-1. Download `waffo-pancake-woocommerce-<version>.zip` from the latest
-   [release](https://github.com/waffo-com/waffo-pancake-woocommerce/releases)
-   (not the "Source code" archive — it lacks the `vendor/` autoloader).
-2. WordPress admin → Plugins → Add New → Upload Plugin → select the zip → Activate.
-3. Configure as described below.
+1. Install and activate WooCommerce.
+2. In WordPress, go to **Plugins → Add New Plugin** and search for **Waffo Pancake**.
+3. Find [Waffo Pancake for WooCommerce](https://wordpress.org/plugins/waffo-pancake-for-woocommerce/), click **Install Now**, then **Activate**.
+4. Follow the [official setup guide](https://wordpress.org/plugins/waffo-pancake-for-woocommerce/#installation) to configure payments, register the webhook and link your products.
+5. Complete a [test payment](https://docs.waffo.ai/features/test-mode) and check the order in WooCommerce before switching to production.
+
+For a manual installation, download the ZIP from the WordPress.org page and upload it under **Plugins → Add New Plugin → Upload Plugin**. GitHub's source archives omit the Composer autoloader.
 
 ## Supported in this version
 
-- ✅ One-time payments for simple products (buyer pays once via Waffo hosted checkout)
+- ✅ One-time payments for one linked simple product per checkout. Check out different products separately.
 - ✅ Both the block-based Checkout (WooCommerce default since 8.3) and the classic shortcode checkout
 - ✅ HPOS (High-Performance Order Storage)
 - ✅ Refunds initiated from the WooCommerce order screen
@@ -66,16 +65,14 @@ PHP 8.1+, WordPress with WooCommerce. Composer for development.
 
 ## Release
 
-`readme.txt` is the WordPress.org listing. To build an installable zip:
+Merging into `main` does not publish a release. To publish a tested revision:
 
-```bash
-git archive HEAD | tar -x -C build/waffo-pancake-woocommerce
-cd build/waffo-pancake-woocommerce && composer install --no-dev --optimize-autoloader
-rm -rf tests docs phpunit.xml.dist CONTRIBUTING.md .gitignore
-cd .. && zip -r waffo-pancake-woocommerce-<version>.zip waffo-pancake-woocommerce
-```
+1. Update the plugin header, `WAFFO_PANCAKE_WC_VERSION`, the stable tag and the changelog in `readme.txt`.
+2. Run [Publish to WordPress.org](https://github.com/waffo-com/waffo-pancake-woocommerce/actions/workflows/publish-wordpress.yml) on `main` with the version and **dry run** selected. Review the SVN changes.
+3. Push the matching Git tag (for example, `v0.1.3`). The workflow checks the version, runs PHPUnit, builds with production dependencies, publishes to SVN and verifies the tagged files.
+4. Verify the public listing and downloadable ZIP. A GitHub Release and its ZIP attachment are separate from the WordPress.org workflow.
 
-Bump the version in three places: plugin header `Version`, `WAFFO_PANCAKE_WC_VERSION`, and `Stable tag` in `readme.txt`.
+For screenshots, icons and listing text only, update `.wordpress-org/` and `readme.txt` on `main`, then run [Update WordPress.org listing](https://github.com/waffo-com/waffo-pancake-woocommerce/actions/workflows/update-wordpress-listing.yml) for the existing stable version.
 
 ## Development
 
