@@ -347,4 +347,39 @@ class Waffo_Api_Client_Test extends TestCase
 
         $this->assertSame('tok_1', $result['sessionToken']);
     }
+
+    private function respond(array $json): void
+    {
+        \WP_Mock::userFunction('wp_json_encode')->andReturnUsing('json_encode');
+        \WP_Mock::userFunction('wp_remote_post')->once()->andReturn([]);
+        \WP_Mock::userFunction('is_wp_error')->andReturn(false);
+        \WP_Mock::userFunction('wp_remote_retrieve_response_code')->andReturn(200);
+        \WP_Mock::userFunction('wp_remote_retrieve_body')->andReturn(json_encode($json));
+    }
+
+    /** @dataProvider mismatches */
+    public function test_checkout_rejects_wrong_product(array $data): void
+    {
+        $this->respond(['data' => ['product' => $data]]);
+        $this->expectException(Waffo_Api_Exception::class);
+        $this->make_client()->verify_onetime_product('PROD_1', 'STO_1');
+    }
+
+    public static function mismatches(): array
+    {
+        $details = ['id' => 'PROD_1', 'storeId' => 'STO_1', 'status' => 'active'];
+        return [
+            'wrong ID' => [['id' => 'PROD_2'] + $details],
+            'wrong store' => [['storeId' => 'STO_2'] + $details],
+            'inactive' => [['status' => 'inactive'] + $details],
+            'missing product' => [[]],
+        ];
+    }
+
+    public function test_missing_refund_confirmation_is_not_success(): void
+    {
+        $this->respond(['data' => []]);
+        $this->expectException(Waffo_Api_Exception::class);
+        $this->make_client()->create_refund_ticket('PAY_1', '4.00', 'USD', 'Refund');
+    }
 }

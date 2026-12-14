@@ -142,6 +142,7 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
 
             $client = $this->build_api_client();
 
+            $client->verify_onetime_product($product->id, \WaffoPancake\Waffo_Settings::store_id());
             $session = $client->create_checkout_session([
                 'productId'               => $product->id,
                 'allowPromotionCodes'     => false,
@@ -156,8 +157,8 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
                 ],
             ]);
 
-            $order->update_status('on-hold', 'Awaiting Waffo Pancake payment confirmation.');
             $order->update_meta_data('_waffo_checkout_session_id', $session['sessionId']);
+            $order->set_status('on-hold', 'Awaiting Waffo Pancake payment confirmation.');
             $order->save();
 
             return [
@@ -171,7 +172,10 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
                 $e->getStatusCode(),
                 $e->getErrorCode() ?? 'n/a'
             ));
-            wc_add_notice('Payment could not be started. Please try again or contact the store.', 'error');
+            $notice = $e->getErrorCode() === 'product_mismatch'
+                ? __('This product is not available through Waffo Pancake. Choose another payment method or contact the store.', 'waffo-pancake-for-woocommerce')
+                : __('Payment could not be started. Please try again or contact the store.', 'waffo-pancake-for-woocommerce');
+            wc_add_notice($notice, 'error');
             return ['result' => 'failure'];
         } catch (\Throwable $e) {
             // 纵深防御：捕获任何未预期的本地/运行时错误（例如未来新增的校验类型），

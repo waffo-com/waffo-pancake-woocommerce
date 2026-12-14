@@ -2,8 +2,7 @@
 
 WooCommerce payment gateway for [Waffo Pancake](https://pancake.waffo.ai), the
 Merchant of Record for software and digital products. Buyers are redirected to
-the Waffo hosted checkout; order state is driven by signed webhooks, with a
-polling fallback.
+the Waffo hosted checkout. Signed webhooks update orders, with a polling fallback.
 
 ## Installation
 
@@ -15,20 +14,18 @@ polling fallback.
 
 For a manual installation, download the ZIP from the WordPress.org page and upload it under **Plugins → Add New Plugin → Upload Plugin**. GitHub's source archives omit the Composer autoloader.
 
-## Supported in this version
+## Supported in 0.1.3
 
-- ✅ One-time payments for one linked simple product per checkout. Check out different products separately.
-- ✅ Both the block-based Checkout (WooCommerce default since 8.3) and the classic shortcode checkout
-- ✅ HPOS (High-Performance Order Storage)
-- ✅ Refunds initiated from the WooCommerce order screen
-- ❌ Subscriptions / recurring billing (planned; subscription webhooks are only logged as order notes)
-- ❌ Variable products (one WooCommerce product maps to one Waffo Product ID)
+- One linked simple product per order, including multiple units. Check out different products separately.
+- Classic and block checkout, WooCommerce discounts and High-Performance Order Storage (HPOS).
+- Refund requests from the WooCommerce order screen.
 
-> ⚠️ **Refunds:** clicking Refund in WooCommerce submits a refund request to
-> Waffo, which is processed asynchronously. WooCommerce records the refund
-> immediately; if Waffo later sends `refund.failed`, the plugin removes that
-> refund record and restores the order status (since 0.1.1). Check the final
-> refund status in the Waffo Dashboard.
+This release supports one-time payments only. Variable products and subscriptions are unsupported.
+Link each product to an active one-time product in the configured Waffo store. Apply discounts in WooCommerce before continuing to the hosted checkout.
+
+> **Refunds** are processed asynchronously. WooCommerce records a submitted refund immediately.
+> If Pancake sends `refund.failed`, the plugin removes the failed refund record and restores the order status.
+> Check the final refund status in the Waffo Dashboard.
 
 ## What it does
 
@@ -81,7 +78,12 @@ composer install
 vendor/bin/phpunit
 ```
 
-Design doc and implementation plan: [`docs/plans/`](./docs/plans).
+On a disposable WooCommerce site with the packaged plugin active, run the integration checks from the repository root. They create fixture orders and use simulated responses.
+
+```bash
+wp eval-file tests/Integration/webhook-authorization.php --path=/path/to/wordpress
+wp eval-file tests/Integration/checkout.php --path=/path/to/wordpress
+```
 
 ## Related
 

@@ -52,6 +52,20 @@ class Waffo_Api_Client
         return $session;
     }
 
+    public function verify_onetime_product(string $id, string $store): void
+    {
+        $result = $this->post('/v1/graphql', [
+            'query'     => 'query CheckoutProduct($id: String!) { product: onetimeProduct(id: $id) { id storeId status } }',
+            'variables' => ['id' => $id],
+        ]);
+        $product = $result['data']['product'] ?? [];
+        if (!empty($result['errors']) || $store === '' || ($product['storeId'] ?? '') !== $store
+            || ($product['id'] ?? '') !== $id || ($product['status'] ?? '') !== 'active'
+        ) {
+            throw new Waffo_Api_Exception('Check the linked one-time product and store.', 200, 'product_mismatch');
+        }
+    }
+
     /**
      * 为Customer Session Token预留，收银台前端鉴权场景，当前无调用方。
      * 插件当前设计走商户服务端直接创建checkout session拿hosted URL跳转，

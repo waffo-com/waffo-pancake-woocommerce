@@ -23,7 +23,8 @@ $assert = static function (bool $ok, string $message) use (&$checks): void {
 };
 $assert(WP_DEBUG === true, 'WP_DEBUG is enabled');
 $assert(class_exists('WC_Order'), 'WooCommerce is active');
-$assert(WAFFO_PANCAKE_WC_VERSION === '0.1.2', 'release ZIP version 0.1.2 is installed');
+$plugin = get_file_data(WAFFO_PANCAKE_WC_PLUGIN_FILE, ['version' => 'Version']);
+$assert(WAFFO_PANCAKE_WC_VERSION === $plugin['version'], 'plugin header and runtime version agree');
 $server = rest_get_server();
 $route = '/waffo-pancake/v1/webhook';
 $endpoints = $server->get_routes()[$route];

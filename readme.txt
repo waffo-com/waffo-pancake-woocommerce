@@ -4,7 +4,7 @@ Tags: payments, checkout, merchant of record, digital products, payment gateway
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.1.2
+Stable tag: 0.1.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -37,6 +37,7 @@ This plugin connects to the Waffo Pancake service, operated by Waffo, to create 
 
 **Waffo Pancake API** (`https://api.waffo.ai`)
 
+* Before checkout, the plugin uses the Waffo Product ID to verify that the product is an active one-time product in the configured store.
 * When a buyer places an order with this payment method, the plugin sends the Waffo Product ID, order currency and total amount, tax category, the WooCommerce order number, the buyer's billing email address and the store's order-received URL, to create a checkout session.
 * When the store manager issues a refund, the plugin sends the Waffo payment ID, refund amount, currency, refund reason and a refund reference.
 * Every 15 minutes, for orders still awaiting payment, the plugin sends the Waffo Store ID and the WooCommerce order number to look up the payment status.
@@ -93,6 +94,12 @@ Make sure the webhook is registered in the Waffo Dashboard with the correct URL 
 
 == Changelog ==
 
+= 0.1.3 =
+* Explain unsupported carts in classic and block checkout. Buyers can order multiple units of one linked simple product.
+* Verify that the linked one-time product is active in the configured Waffo store before starting checkout.
+* Apply discounts in WooCommerce and keep the hosted checkout total consistent with the order.
+* Record the refund ticket ID and status returned by Pancake. Report missing checkout or refund confirmations.
+
 = 0.1.2 =
 * Verify the signed webhook Store ID before processing notifications, including duplicate deliveries. Reject webhooks when no Store ID is configured.
 * Only synchronize orders using Waffo Pancake with a recorded checkout session, and reject malformed external order IDs.
@@ -106,6 +113,9 @@ Make sure the webhook is registered in the Waffo Dashboard with the correct URL 
 * First beta release: one-time payments through Waffo hosted checkout, signed webhooks, background reconciliation and refund requests.
 
 == Upgrade Notice ==
+
+= 0.1.3 =
+Check your Store ID and link each simple product to an active one-time product in that store. Different products require separate checkouts.
 
 = 0.1.2 =
 Security update: webhooks must match your configured Store ID. Set the Store ID before accepting payments.
