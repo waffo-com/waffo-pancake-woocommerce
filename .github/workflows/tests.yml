@@ -1,0 +1,33 @@
+name: Plugin checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, 'feat/**', 'fix/**']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          tools: composer:2.10.3
+          coverage: none
+      - name: Check plugin syntax
+        run: |
+          php -l waffo-pancake-woocommerce.php
+          find includes tests -name '*.php' -print0 | xargs -0 -n 1 php -l
+          node --check assets/js/blocks.js
+      - name: Run unit tests
+        run: |
+          composer install --no-interaction --no-progress --prefer-dist
+          composer test
