@@ -4,7 +4,7 @@ Tags: payments, checkout, merchant of record, digital products, payment gateway
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.1.8
+Stable tag: 0.1.9
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -133,6 +133,12 @@ Make sure the webhook is registered in the Waffo Dashboard with the correct URL 
 
 == Changelog ==
 
+= 0.1.9 =
+
+* Show eligible buyers the trial amount due today and the regular price after the trial in classic and block checkout.
+* Check payment status before resuming a built-in subscription. Prevent duplicate sign-ups and protect newly paid plans from older cancellation requests.
+* Stop showing the trial badge once the first regular billing period starts.
+
 = 0.1.8 =
 * Add built-in subscriptions for virtual simple products. This option is off by default and requires no extra subscription extension.
 * Offer free or paid trials, Pancake discount codes and plan changes. Buyers can manage renewals in My Account.
@@ -179,6 +185,9 @@ Make sure the webhook is registered in the Waffo Dashboard with the correct URL 
 * First beta release: one-time payments through Waffo hosted checkout, signed webhooks, background reconciliation and refund requests.
 
 == Upgrade Notice ==
+
+= 0.1.9 =
+Clarifies trial prices and protects paid subscriptions when buyers return to an unfinished checkout. No settings changes are required.
 
 = 0.1.8 =
 Built-in subscriptions are off by default. Existing products keep their settings. To start selling plans, enable Built-in subscriptions and verify Webhook setup.
