@@ -29,7 +29,7 @@ add_filter('pre_wp_mail', '__return_true');
 $key = openssl_pkey_new(['private_key_bits'=>2048]);
 openssl_pkey_export($key, $pem);
 $mode = wp_get_environment_type() === 'production' ? 'prod' : 'test';
-$settings = ['enabled'=>'yes','environment'=>$mode,'merchant_id'=>'MER_n','private_key'=>$pem,'native'=>'yes','store_id'=>'STO_n'];
+$settings = ['enabled'=>'yes','environment'=>$mode,'merchant_id'=>'MER_n','private_key'=>$pem,'store_id'=>'STO_n'];
 add_filter('pre_option_' . S::OPTION_NAME, static function () use (&$settings) {return $settings;});
 add_filter('pre_option_home', static fn()=>'https://example.test');
 add_filter('pre_option_woocommerce_currency',static fn()=>'USD');
@@ -73,6 +73,13 @@ add_filter('pre_http_request',static function ($pre,$args,$url) use (&$posts,&$a
     }
     return ['headers'=>['x-waffo-environment'=>$mode],'response'=>['code'=>200],'body'=>wp_json_encode(compact('data'))];
 },10,3);
+$fields = (new WC_Gateway_Waffo_Pancake())->get_form_fields();
+$check($fields['native']['default']==='no','New installations default to built-in subscriptions off');
+H::saved();
+H::run();
+$check(H::verified() && !Checkout::ready() && !in_array('subscription.plan_changed',H::events(),true),
+    'Upgraded stores with a verified gateway do not opt in until the merchant enables subscriptions');
+$settings['native']='yes';
 H::saved();
 H::run();
 $check(Checkout::ready() && in_array('subscription.plan_changed',H::events(),true),'Subscription events are verified');

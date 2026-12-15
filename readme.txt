@@ -4,7 +4,7 @@ Tags: payments, checkout, merchant of record, digital products, payment gateway
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.1.7
+Stable tag: 0.1.8
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -133,6 +133,12 @@ Make sure the webhook is registered in the Waffo Dashboard with the correct URL 
 
 == Changelog ==
 
+= 0.1.8 =
+* Add built-in subscriptions for virtual simple products. This option is off by default and requires no extra subscription extension.
+* Offer free or paid trials, Pancake discount codes and plan changes. Buyers can manage renewals in My Account.
+* Restrict selected WordPress pages to subscribers and record verified renewal payments in WooCommerce.
+* Check outstanding subscriptions for missed notifications and verify the store and payment before submitting a subscription refund.
+
 = 0.1.7 =
 * Recover a missed payment notification when a buyer returns to checkout and completes a one-time payment on a later attempt.
 * Check that all attempts belong to the same checkout and only one payment succeeded. Leave conflicting records for review.
@@ -173,6 +179,9 @@ Make sure the webhook is registered in the Waffo Dashboard with the correct URL 
 * First beta release: one-time payments through Waffo hosted checkout, signed webhooks, background reconciliation and refund requests.
 
 == Upgrade Notice ==
+
+= 0.1.8 =
+Built-in subscriptions are off by default. Existing products keep their settings. To start selling plans, enable Built-in subscriptions and verify Webhook setup.
 
 = 0.1.7 =
 Fixes missed payment updates after checkout retries. No settings changes are required.
