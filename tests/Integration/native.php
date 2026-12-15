@@ -36,10 +36,10 @@ add_filter('pre_option_woocommerce_currency',static fn()=>'USD');
 add_filter('rest_url',static fn($url,$route)=>'https://example.test/wp-json/'.ltrim($route,'/'),11,2);
 $apiOrder = null;
 $posts = [];
-$sku = null;
+$products = [];
 $keys = [];
 $lost = true;
-add_filter('pre_http_request',static function ($pre,$args,$url) use (&$posts,&$apiOrder,&$sku,&$keys,&$lost,$mode) {
+add_filter('pre_http_request',static function ($pre,$args,$url) use (&$posts,&$apiOrder,&$products,&$keys,&$lost,$mode) {
     if (!str_starts_with($url, S::API_BASE_URL)) {
         return new WP_Error('offline');
     }
@@ -48,16 +48,22 @@ add_filter('pre_http_request',static function ($pre,$args,$url) use (&$posts,&$a
     $posts[$path][] = $body;
     if ($path === '/v1/actions/subscription-product/create-product') {
         $keys[] = $args['headers']['X-Idempotency-Key'];
-        $sku = ['id'=>'PROD_mock','status'=>'active','prices'=>[['currency'=>'USD','priceInfo'=>$body['prices']['USD']]]] + $body;
+        $sku = ['id'=>count($products) ? 'PROD_next' : 'PROD_mock','status'=>'active',
+            'prices'=>[['currency'=>'USD','priceInfo'=>$body['prices']['USD']]]] + $body;
         if ($lost) {
             $lost = false;
             return new WP_Error('lost','Response lost');
         }
+        $products[$sku['id']] = $sku;
         $data = ['product'=>$sku];
+    } elseif ($path === '/v1/actions/subscription-order/cancel-order') {
+        $apiOrder['status'] = 'canceling';
+        $data = ['orderId'=>$apiOrder['id'],'status'=>'canceling'];
     } elseif ($path === '/v1/graphql') {
         $data = ['store'=>['id'=>'STO_n','storeWebhooks'=>[[
             'id'=>'h','url'=>H::url(),'testMode'=>$mode==='test','channel'=>'http','events'=>H::events(),
-        ]]],'subscriptionProduct'=>$sku,'subscriptionOrders'=>$apiOrder ? [$apiOrder] : []];
+        ]]],'subscriptionProduct'=>$products[$body['variables']['id'] ?? ''] ?? null,
+            'subscriptionOrders'=>$apiOrder ? [$apiOrder] : []];
     } elseif ($path === '/v1/actions/checkout/create-session') {
         $data = ['sessionId'=>'session','checkoutUrl'=>'https://pancake.waffo.ai/store/qa'];
     } elseif ($path === '/v1/actions/auth/issue-session-token') {
@@ -85,6 +91,14 @@ $product->save();
 $_POST = [];
 $offer = Offer::read($product);
 $check(Offer::eligible($product,$offer) && Access::pages($product->get_id())===[$page],'Edit a virtual subscription with member pages');
+$otherPage = wp_insert_post(['post_type'=>'page','post_status'=>'publish','post_title'=>'Other']);
+$stale = get_option('waffo_native_pages');
+update_option('waffo_native_pages', $stale + [$otherPage=>[12901]], false);
+wp_cache_set('waffo_native_pages',$stale,'options');
+Access::protect($product->get_id(),[]);
+wp_cache_delete('waffo_native_pages','options');
+$check(Access::pages(12901)===[$otherPage],'Saving one product preserves other page rules despite stale options');
+Access::protect($product->get_id(),[$page]);
 wp_set_current_user(0);
 $check(!Access::allowed($page) && is_wp_error(Checkout_Product::resolve(1,$product,1)),'Anonymous checkout and page access blocked');
 $response = rest_do_request(new WP_REST_Request('GET','/wp/v2/pages/'.$page));
@@ -107,7 +121,14 @@ $id = $order->get_id();
 $gateway = new WC_Gateway_Waffo_Pancake();
 $check($gateway->process_payment($id)['result']==='failure','No fallback after lost product creation response');
 $check($gateway->process_payment($id)['result']==='success' && count($keys)===2 && $keys[0]===$keys[1],'Retry reuses durable creation operation');
-$check(Catalog::resolve($offer)==='PROD_mock' && count($keys)===2,'Offer reused on subsequent checkout');
+$warm = get_post_meta($product->get_id());
+foreach (array_keys($warm) as $field) {
+    if (str_starts_with($field,'_waffo_product_')) {
+        unset($warm[$field]);
+    }
+}
+wp_cache_set($product->get_id(),$warm,'post_meta');
+$check(Catalog::resolve($offer)==='PROD_mock' && count($keys)===2,'Offer reused even with a stale product cache');
 $payload = $posts['/v1/actions/checkout/create-session'][0];
 $check($payload['withTrial'] && $payload['allowPromotionCodes'] && $payload['priceSnapshot']['amount']==='10.00','Trial and coupon use regular subscription price');
 $check($gateway->process_payment($make()->get_id())['result']==='failure','Parallel signup blocked');
@@ -134,20 +155,36 @@ $bad = $event;
 $bad['data']['orderMetadata']['wooCheckout'] = 'wrong';
 $sync->apply_webhook_event($bad);
 $check(!Access::allowed($page),'Unrelated checkout cannot grant access');
+$apiOrder['payments'] = [$charge(1,'0.00'), ['id'=>'PAY_other'] + $charge(1,'0.00')];
+$rejected = false;
+try {
+    Subscriptions::refresh($id);
+} catch (RuntimeException $e) {
+    $rejected = true;
+}
+$check($rejected && Subscriptions::cancellable(Records::state(wc_get_order($id)))
+    && !Access::allowed($page) && !wc_get_order($id)->get_date_paid(),
+    'Conflicting initial charges keep cancellation available without a payment or access');
+$apiOrder['payments'] = [];
 $sync->apply_webhook_event($event);
 $check(!Access::allowed($page) && !wc_get_order($id)->get_date_paid(),'Trial status alone does not settle a payment');
 $apiOrder['payments'][] = $charge(1,'0.00');
+add_filter('woocommerce_valid_order_statuses_for_payment_complete','__return_empty_array');
+$refused = false;
+try {
+    Subscriptions::refresh($id);
+} catch (RuntimeException $e) {
+    $refused = true;
+}
+remove_filter('woocommerce_valid_order_statuses_for_payment_complete','__return_empty_array');
+$check($refused && !wc_get_order($id)->get_date_paid() && !Access::allowed($page)
+    && Subscriptions::cancellable(Records::state(wc_get_order($id))),'A failed Woo payment transition keeps cancellation available without granting access');
 $sync->apply_webhook_event($event);
 $check(Access::allowed($page) && wc_get_order($id)->get_total()==0,'Verified free trial grants access despite zero card check');
 if ($mode === 'prod') {
     $check(Guards::settings(['store_id'=>'STO_other']+$settings,$settings)===$settings,'An open subscription blocks production store replacement');
-    $blocked = false;
-    try {
-        Guards::deletion($id);
-    } catch (WC_Data_Exception $e) {
-        $blocked = true;
-    }
-    $check($blocked,'An open production subscription blocks deletion of its order');
+    $check(has_action('delete_user',[Guards::class,'customer']) < has_action('delete_user','wc_delete_user_data'),
+        'Open subscriptions are checked before Woo removes customer details');
 }
 $other = wc_create_new_customer('other-'.wp_generate_password(9,false).'@example.com','',wp_generate_password());
 wp_set_current_user($other);
@@ -184,7 +221,38 @@ foreach (['currentPeriodEnd'=>null,'payments'=>[],'currentPeriodNumber'=>1,'test
 $sync->apply_webhook_event($event);
 $check(Records::state(wc_get_order($id))===$state && count(wc_get_orders(['parent'=>$id,'type'=>'shop_order']))===1,'Late event cannot duplicate renewal');
 $check(Payments::access($state,$state['end']-1) && !Payments::access($state,$state['end']),'Cutoff is exact');
-$apiOrder['status']='canceling';
+$child = $state['orders'][2];
+$renewal = wc_get_order($child);
+$check(Subscriptions::can_refund($renewal,'PAY_2') && !Subscriptions::can_refund($renewal,'PAY_1'),
+    'A renewal can only refund the verified payment for its period');
+$settings['store_id']='STO_other';
+foreach ([$id,$child] as $orderId) {
+    $error = $gateway->process_refund($orderId,'1.00');
+    $check(is_wp_error($error) && $error->get_error_code()==='waffo_unverified_refund',
+        'A different store cannot submit a refund for order '.$orderId);
+}
+$settings['store_id']='STO_n';
+if ($mode==='prod') {
+    foreach ([$id,$child] as $orderId) {
+        $blocked = false;
+        try {
+            wc_get_order($orderId)->delete($orderId===$id);
+        } catch (WC_Data_Exception $e) {
+            $blocked = true;
+        }
+        $check($blocked && wc_get_order($orderId)->get_item_count()===1,'Blocked deletion leaves order items intact for '.$orderId);
+        $props = apply_filters('woocommerce_privacy_remove_order_personal_data_props',
+            ['customer_id'=>'numeric_id','transaction_id'=>'text','billing_email'=>'email'],wc_get_order($orderId));
+        $check($props===['billing_email'=>'email'],'Anonymization preserves the open subscription binding for '.$orderId);
+    }
+}
+$renewal->set_total('11');
+$renewal->save();
+Subscriptions::cancel($id);
+$check(count($posts['/v1/actions/subscription-order/cancel-order'])===1 && Records::state(wc_get_order($id))['status']==='canceling',
+    'A historical amount discrepancy cannot prevent verified cancellation');
+$renewal->set_total('10');
+$renewal->save();
 Subscriptions::refresh($id);
 $check(Access::allowed($page),'Pending cancellation preserves the paid term');
 ob_start();
@@ -206,6 +274,8 @@ $check(!Access::allowed($page),'Refunded latest period ends access');
 $apiOrder['status']='canceled';
 Subscriptions::refresh($id);
 $check(!Records::ongoing(wc_get_order($id)),'Terminated plan removed from scheduled reconciliation');
+$renewal->delete(true);
+$check($expectRejected() && !wc_get_orders(['parent'=>$id,'type'=>'shop_order']),'Replaying a deleted historical renewal never creates a replacement');
 $apiOrder['status']='active';
 $check($expectRejected() && !Access::allowed($page),'A delayed active snapshot cannot reopen a terminated subscription');
 $product->set_regular_price('10');
@@ -215,11 +285,81 @@ $check($gateway->process_payment($repeat->get_id())['result']==='success'
     && !$posts['/v1/actions/checkout/create-session'][1]['withTrial'],'Returning subscribers cannot claim the trial twice');
 $apiOrder = null;
 $repeat = wc_get_order($repeat->get_id());
+$repeat->update_status('cancelled');
+Subscriptions::refresh($repeat->get_id());
+$check(Records::ongoing(wc_get_order($repeat->get_id())),'A local cancellation cannot unlock a still-valid hosted checkout');
 $repeat->update_meta_data('_waffo_native_deadline', time()-1);
 $repeat->save_meta_data();
 Subscriptions::refresh($repeat->get_id());
 $repeat = wc_get_order($repeat->get_id());
 $check($repeat->has_status('cancelled') && !Records::ongoing($repeat),'An abandoned checkout without a remote order stops blocking a new subscription');
+$source = $make();
+$check($gateway->process_payment($source->get_id())['result']==='success','Returning buyer can restart after checkout expiry');
+$apiOrder = $good;
+$apiOrder['metadata'] = $posts['/v1/actions/checkout/create-session'][2]['metadata'];
+$apiOrder['orderMerchantExternalId'] = (string)$source->get_id();
+$apiOrder['id'] = 'ORD_return';
+$apiOrder['currentPeriodNumber'] = 1;
+$apiOrder['currentPeriodEnd'] = gmdate('Y-m-d\TH:i:s.000\Z',time()+3600);
+$discounted = ['id'=>'PAY_return','orderId'=>'ORD_return'] + $charge(1,'8.00');
+$discounted['snapshotAmountDetails']['listTotal'] = '10.00';
+$discounted['snapshotAmountDetails']['discountAmount'] = '2.00';
+$apiOrder['payments'] = [$discounted];
+Subscriptions::refresh($source->get_id());
+$source = wc_get_order($source->get_id());
+$check($source->get_total()==8 && Access::allowed($page),'A verified Pancake coupon records the discounted price and grants access');
+$target = new WC_Product_Simple();
+$target->set_name('Members Plus');
+$target->set_virtual(true);
+$target->set_regular_price('20');
+$target->set_status('publish');
+$target->update_meta_data(Offer::KEY,$product->get_meta(Offer::KEY));
+$target->save();
+$switch = Account::change($source,$target->get_id());
+$change = $posts['/v1/actions/checkout/create-session'][3];
+$check($switch['result']==='success' && $change['originOrderId']==='ORD_return' && !$change['withTrial']
+    && $change['changeTiming']==='next_period' && $change['productId']==='PROD_next'
+    && $change['priceSnapshot']['amount']==20,'A switch close to renewal uses the original buyer, next period and no second trial');
+$check(Access::allowed($page) && !wc_get_order((int)$change['orderMerchantExternalId'])->get_date_paid(),
+    'Starting a switch leaves the old plan accessible and the new order unpaid');
+if ($mode==='prod') {
+    $apiOrder['currentPeriodNumber'] = 2;
+    $apiOrder['payments'][] = ['id'=>'PAY_return2','orderId'=>'ORD_return'] + $charge(2,'10.00');
+    Subscriptions::refresh($source->get_id());
+    $orderIds = Records::state(wc_get_order($source->get_id()))['orders'];
+    foreach ($orderIds as $orderId) {
+        WC_Privacy_Erasers::remove_order_personal_data(wc_get_order($orderId));
+        $redacted = wc_get_order($orderId);
+        $check($redacted->get_customer_id()===$user && $redacted->get_transaction_id()
+            && $redacted->get_billing_email()!==wp_get_current_user()->user_email,'An open order retains billing references through Woo erasure');
+    }
+    $apiOrder['status']='canceled';
+    Subscriptions::refresh($source->get_id());
+    foreach ($orderIds as $orderId) {
+        $redacted = wc_get_order($orderId);
+        $check(!$redacted->get_customer_id() && !$redacted->get_transaction_id() && !$redacted->get_meta('_waffo_native_user')
+            && empty($redacted->get_meta(Records::PLAN)['identity']),'Settlement completes deferred erasure for order '.$orderId);
+    }
+}
+$apiOrder=null;
+$createOpen = static function () {
+    $order=wc_create_order();
+    $order->update_meta_data(Records::SCOPE,Offer::scope());
+    $order->update_meta_data(Records::OPEN,'yes');
+    $order->save_meta_data();
+    return $order->get_id();
+};
+delete_option('waffo_native_cursor');
+$oldest = $createOpen();
+for ($i=0; $i<10; $i++) {
+    $boundary = $createOpen();
+}
+Subscriptions::batch();
+for ($i=0; $i<10; $i++) {
+    $createOpen();
+}
+$pageIds = Records::find([Records::SCOPE=>Offer::scope(),Records::OPEN=>'yes'],10,(int)get_option('waffo_native_cursor'));
+$check(in_array($oldest,$pageIds) && !in_array($boundary,$pageIds),'Incoming orders cannot starve older subscriptions during reconciliation');
 $taxOrder=$make();
 add_filter('pre_option_woocommerce_calc_taxes',static fn()=>'yes');
 $taxRate=WC_Tax::_insert_tax_rate(['tax_rate_country'=>'US','tax_rate'=>'20','tax_rate_name'=>'Test rate','tax_rate_priority'=>1]);

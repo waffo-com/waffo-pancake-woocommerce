@@ -36,7 +36,7 @@ final class Account
 
     public static function admin($order): void
     {
-        if (Records::owns($order) && current_user_can('edit_shop_order', $order->get_id())) {
+        if (Records::bound($order) && current_user_can('edit_shop_order', $order->get_id())) {
             self::render($order, true);
         }
     }
@@ -85,7 +85,7 @@ final class Account
             if ($related && ($admin || $related->get_customer_id() === get_current_user_id())) {
                 printf('<p><a href="%s">#%d</a> · %s</p>',
                     esc_url($admin ? $related->get_edit_order_url() : $related->get_view_order_url()),
-                    $id, wp_kses_post($related->get_formatted_order_total()));
+                    absint($id), wp_kses_post($related->get_formatted_order_total()));
             }
         }
         if ($access && !$admin) {
@@ -96,7 +96,7 @@ final class Account
         if (!$admin && $status === 'pending' && $order->get_meta('_waffo_resume') && Checkout::ready()) {
             self::button($order, 'resume', __('Continue checkout', 'waffo-pancake-for-woocommerce'));
         }
-        if (Subscriptions::cancellable($order)) {
+        if (Subscriptions::cancellable($state)) {
             $switch = $status === 'pending' && $plan['previous'] && !$order->get_meta('_waffo_resume');
             $action = match (true) {
                 $switch => __('Cancel scheduled switch', 'waffo-pancake-for-woocommerce'),
@@ -126,6 +126,7 @@ final class Account
             $product = wc_get_product($id);
             $target = Offer::read($product);
             if (Offer::eligible($product, $target) && Offer::switchable($plan, $target)) {
+                /* translators: %s: name of the new subscription product. */
                 self::button($order, 'change', sprintf(__('Review switch to %s in Pancake', 'waffo-pancake-for-woocommerce'),
                     $product->get_name()), false, $id);
             }
@@ -136,16 +137,16 @@ final class Account
     {
         $params = ['action'=>'waffo_subscription','op'=>$action,'id'=>$order->get_id(),'target'=>$target,'admin'=>(int)$admin];
         $params['_wpnonce'] = wp_create_nonce(implode('|', $params));
-        $url = esc_url(add_query_arg($params, admin_url('admin-post.php')));
+        $url = add_query_arg($params, admin_url('admin-post.php'));
         if ($admin) {
             $form = wp_unique_id('pancake-action-');
             add_action('admin_footer', static function () use ($form, $url) {
-                printf('<form id="%s" method="post" action="%s"></form>', esc_attr($form), $url);
+                printf('<form id="%s" method="post" action="%s"></form>', esc_attr($form), esc_url($url));
             });
             printf('<button type="submit" class="button" form="%s">%s</button>', esc_attr($form), esc_html($label));
             return;
         }
-        printf('<form method="post" action="%s"><button class="button" type="submit">%s</button></form>', $url, esc_html($label));
+        printf('<form method="post" action="%s"><button class="button" type="submit">%s</button></form>', esc_url($url), esc_html($label));
     }
 
     public static function handle(): void
@@ -156,9 +157,10 @@ final class Account
         $admin = !empty($_GET['admin']);
         $order = wc_get_order($id);
         $token = implode('|', ['waffo_subscription',$op,$id,$target,(int)$admin]);
-        if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !wp_verify_nonce(sanitize_text_field(wp_unslash($_GET['_wpnonce'] ?? '')), $token)
-            || !Records::owns($order) || !is_user_logged_in() || ($admin ? !current_user_can('edit_shop_order',$id)
-                : $order->get_customer_id() !== get_current_user_id())) {
+        $method = sanitize_text_field(wp_unslash($_SERVER['REQUEST_METHOD'] ?? ''));
+        if ($method !== 'POST' || !wp_verify_nonce(sanitize_text_field(wp_unslash($_GET['_wpnonce'] ?? '')), $token)
+            || !is_user_logged_in() || ($admin ? !Records::bound($order) || !current_user_can('edit_shop_order',$id)
+                : !Records::owns($order) || $order->get_customer_id() !== get_current_user_id())) {
             wp_die(esc_html__('This action is unavailable.', 'waffo-pancake-for-woocommerce'), '', ['response'=>403]);
         }
         nocache_headers();
@@ -169,12 +171,10 @@ final class Account
                 Subscriptions::refresh($id);
             } elseif (!$admin && $op === 'change') {
                 $result = self::change($order, $target);
-                wp_redirect($result['redirect'],303);
-                exit;
+                self::redirect_to_checkout($result['redirect']);
             } elseif (!$admin && $op === 'resume' && Checkout::ready() && $order->get_meta('_waffo_resume') && Records::ongoing($order)) {
                 $url = (new Native_Client())->redirect($order->get_meta('_waffo_resume'), $order->get_meta(Records::PLAN)['identity']);
-                wp_redirect($url,303);
-                exit;
+                self::redirect_to_checkout($url);
             } else {
                 throw new \RuntimeException('Invalid action.');
             }
@@ -183,6 +183,13 @@ final class Account
             wp_die(esc_html__('Pancake could not confirm this request. Check the subscription before trying again.', 'waffo-pancake-for-woocommerce'),'', ['response'=>409,'back_link'=>true]);
         }
         wp_safe_redirect($admin ? $order->get_edit_order_url() : wc_get_page_permalink('myaccount'),303);
+        exit;
+    }
+
+    private static function redirect_to_checkout(string $url): never
+    {
+        add_filter('allowed_redirect_hosts', static fn($hosts) => array_merge($hosts, [Native_Client::CHECKOUT_HOST]));
+        wp_safe_redirect($url, 303);
         exit;
     }
 

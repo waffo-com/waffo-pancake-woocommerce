@@ -13,18 +13,36 @@ final class Records
     public const CHARGE = '_waffo_native_charge';
     public const OPEN = '_waffo_native_open';
 
-    public static function find(array $conditions, int $limit = -1, int $offset = 0): array
+    public static function find(array $conditions, int $limit = -1, int $before = 0): array
     {
         $meta = [];
         foreach ($conditions as $key=>$value) {
             $meta[] = ['key'=>$key, 'value'=>(string)$value];
         }
-        $query = ['meta_query'=>$meta, 'orderby'=>'ID', 'order'=>'DESC', 'offset'=>$offset];
+        $query = ['meta_query'=>$meta, 'orderby'=>'ID', 'order'=>'DESC'];
         if (OrderUtil::custom_orders_table_usage_is_enabled()) {
+            if ($before) {
+                $query['field_query'] = [['field'=>'id','compare'=>'<','value'=>$before,'type'=>'NUMERIC']];
+            }
             return wc_get_orders($query + ['type'=>'shop_order','limit'=>$limit,'return'=>'ids']);
         }
-        return get_posts($query + ['post_type'=>'shop_order','post_status'=>array_keys(wc_get_order_statuses()),
-            'numberposts'=>$limit, 'fields'=>'ids']);
+        $query += ['post_type'=>'shop_order','post_status'=>array_keys(wc_get_order_statuses()),
+            'posts_per_page'=>$limit, 'fields'=>'ids','no_found_rows'=>true];
+        if (!$before) {
+            return get_posts($query);
+        }
+        // WP_Query has no ID range argument. Limit the clause to this single legacy query.
+        $orders = new \WP_Query();
+        $where = static function ($sql, $request) use ($orders, $before) {
+            global $wpdb;
+            return $request === $orders ? $sql . $wpdb->prepare(" AND {$wpdb->posts}.ID < %d", $before) : $sql;
+        };
+        add_filter('posts_where', $where, 10, 2);
+        try {
+            return $orders->query($query);
+        } finally {
+            remove_filter('posts_where', $where);
+        }
     }
 
     public static function customer(int $user): array
@@ -43,12 +61,29 @@ final class Records
         return $orders;
     }
 
-    public static function owns($order): bool
+    public static function bound($order): bool
     {
         return $order && Offer::environment_matches() && $order->get_payment_method() === Settings::GATEWAY_ID
             && $order->get_meta(self::SCOPE) === Offer::scope()
-            && $order->get_meta(self::PLAN) && Checkout_Attempt::belongs_to_store($order)
+            && $order->get_meta(self::PLAN) && Checkout_Attempt::reference($order)
+            && Checkout_Attempt::belongs_to_store($order);
+    }
+
+    public static function owns($order): bool
+    {
+        return self::bound($order) && $order->get_customer_id() > 0
             && (int)$order->get_meta('_waffo_native_user') === $order->get_customer_id();
+    }
+
+    public static function parent($order): ?\WC_Order
+    {
+        if (!$order instanceof \WC_Order) {
+            return null;
+        }
+        if ($order->get_meta(self::CHARGE)) {
+            $order = wc_get_order($order->get_parent_id());
+        }
+        return $order && $order->get_meta(self::PLAN) ? $order : null;
     }
 
     public static function state(\WC_Order $order): array
@@ -59,7 +94,7 @@ final class Records
 
     public static function ongoing(\WC_Order $order): bool
     {
-        return $order->get_meta(self::OPEN) === 'yes'
-            && !($order->has_status(['cancelled','failed']) && !self::state($order));
+        // A local cancellation does not invalidate an outstanding hosted checkout.
+        return $order->get_meta(self::OPEN) === 'yes';
     }
 }

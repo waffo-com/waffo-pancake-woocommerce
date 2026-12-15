@@ -47,7 +47,7 @@ final class Webhook_Registration
 
     private static function destination(string $url): string
     {
-        $parts = parse_url($url);
+        $parts = wp_parse_url($url);
         if (!$parts || !isset($parts['host']) || ($parts['scheme'] ?? '') !== 'https'
             || isset($parts['user']) || isset($parts['pass']) || isset($parts['fragment'])) {
             return '';

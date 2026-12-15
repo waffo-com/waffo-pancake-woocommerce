@@ -30,7 +30,7 @@ final class Payments
             if ($row['status'] === 'pending' || (!$n && $amount !== null && $amount == 0 && $plan['origin'])) {
                 continue;
             }
-            if (!is_int($n) || $n < 1 || !$id || $payment['orderId'] !== $row['id']
+            if (!is_int($n) || $n < 1 || !$id || !is_bool($payment['isFullyRefunded'] ?? null) || $payment['orderId'] !== $row['id']
                 || $payment['testMode'] !== $row['testMode'] || !self::matches($plan, $payment, $n, $amount)) {
                 throw new \RuntimeException('Subscription charge needs verification.');
             }
@@ -70,10 +70,14 @@ final class Payments
             && Money::from_order_total((string)($total + $discount), $currency) == $list;
     }
 
-    public static function record(\WC_Order $parent, int $period, array $payment): int
+    public static function record(\WC_Order $parent, int $period, array $payment, ?int $recorded): int
     {
         $key = hash('sha256', $parent->get_id() . ':' . $period);
-        $order = $period === 1 ? $parent : self::renewal($parent, $key);
+        $order = $period === 1 ? $parent : self::renewal($parent, $key, $recorded);
+        if ($order->get_currency() !== $parent->get_meta(Records::PLAN)['currency']
+            || ($recorded && $recorded !== $order->get_id())) {
+            throw new \RuntimeException('Unexpected subscription order or currency.');
+        }
         $prior = $order->get_meta(Waffo_Order_Sync::META_PAYMENT_ID);
         if (($prior && $prior !== $payment['id']) || ($order->get_transaction_id() && $order->get_transaction_id() !== $payment['id'])) {
             throw new \RuntimeException('Subscription payment conflict.');
@@ -90,7 +94,12 @@ final class Payments
         self::apply_amount($order, $payment['amount']);
         $order->update_meta_data(Waffo_Order_Sync::META_PAYMENT_ID, $payment['id']);
         $order->save();
-        if (!$order->payment_complete($payment['id'])) {
+        $order->payment_complete($payment['id']);
+        // Woo can return true without a transition, or false after a hook failed post-save.
+        $saved = wc_get_order($order->get_id());
+        if (!$saved || !$saved->get_date_paid() || $saved->get_transaction_id() !== $payment['id']
+            || $saved->get_meta(Waffo_Order_Sync::META_PAYMENT_ID) !== $payment['id']
+            || $saved->get_total() != $payment['amount']) {
             throw new \RuntimeException('Could not record subscription charge.');
         }
         return $order->get_id();
@@ -144,12 +153,14 @@ final class Payments
         return $pending;
     }
 
-    private static function renewal(\WC_Order $parent, string $key): \WC_Order
+    private static function renewal(\WC_Order $parent, string $key, ?int $recorded): \WC_Order
     {
-        $known = Records::find([Records::CHARGE=>$key], 2);
+        // Only search by period on first write and when recovering an interrupted save.
+        $known = $recorded ? [$recorded] : Records::find([Records::CHARGE=>$key], 2);
         if ($known) {
             $order = wc_get_order($known[0]);
-            if (count($known)!==1 || !$order || $order->get_parent_id() !== $parent->get_id()
+            if (count($known)!==1 || !$order || $order->has_status('trash') || $order->get_meta(Records::CHARGE) !== $key
+                || $order->get_parent_id() !== $parent->get_id()
                 || $order->get_customer_id() !== $parent->get_customer_id() || $order->get_currency() !== $parent->get_currency()
                 || $order->get_payment_method() !== Settings::GATEWAY_ID) {
                 throw new \RuntimeException('Renewal does not match original order.');

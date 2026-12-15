@@ -6,6 +6,8 @@ namespace WaffoPancake\Gateway;
 
 use WaffoPancake\Order\Checkout_Attempt;
 use WaffoPancake\Order\Order_Lock;
+use WaffoPancake\Native\Records;
+use WaffoPancake\Native\Subscriptions;
 use WaffoPancake\Subscription\Subscription_Checkout;
 
 if (!defined('ABSPATH')) {
@@ -300,14 +302,24 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
         // 发给Waffo的priceSnapshot.amount保持一致（两者都源自$order->get_total()，
         // 见build_price_snapshot_amount()的同一约束）。
         $refund_amount = $amount !== null ? (string) $amount : $order->get_total();
+        $refund_ref = self::$pending_refund_ref;
+        self::$pending_refund_ref = null;
+
+        if ($order->get_meta(Records::PLAN) || $order->get_meta(Records::CHARGE)) {
+            try {
+                $verified = Subscriptions::can_refund($order, $payment_id);
+            } catch (\Throwable $e) {
+                $verified = false;
+            }
+            if (!$verified) {
+                return new \WP_Error('waffo_unverified_refund', __('Could not verify this subscription payment in the configured store. Check the subscription before retrying.', 'waffo-pancake-for-woocommerce'));
+            }
+        }
 
         try {
             $client = $this->build_api_client();
 
             $display_amount = \WaffoPancake\Money\Waffo_Money::from_order_total($refund_amount, $order->get_currency());
-
-            $refund_ref = self::$pending_refund_ref;
-            self::$pending_refund_ref = null;
 
             $ticket = $client->create_refund_ticket($payment_id, $display_amount, $order->get_currency(), $reason ?: 'Refund requested via WooCommerce', $refund_ref);
 

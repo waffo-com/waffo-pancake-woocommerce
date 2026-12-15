@@ -8,7 +8,7 @@ Stable tag: 0.1.7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Accept one-time payments and optional fixed-price subscriptions (beta) for software and digital products with Waffo Pancake hosted checkout.
+Accept one-time payments and subscriptions for digital products, with trials, discount codes and member pages in WooCommerce.
 
 == Description ==
 
@@ -21,15 +21,16 @@ Waffo Pancake acts as the Merchant of Record and handles payment processing and 
 * Works with both the classic and block-based WooCommerce checkout.
 * Card details are collected on Waffo's hosted checkout page.
 * Register the store's HTTPS webhook automatically and add missing events to an existing webhook.
-* Signed Waffo notifications update WooCommerce orders. The plugin also checks unpaid one-time orders every 15 minutes.
-* Optional fixed-price subscriptions (beta) require the separate [WooCommerce Subscriptions](https://woocommerce.com/products/woocommerce-subscriptions/) extension. Pancake collects renewals and the plugin records each payment in WooCommerce.
+* Signed Waffo notifications update WooCommerce orders. A scheduled task checks unpaid one-time orders and batches of open built-in subscriptions every 15 minutes.
+* Built-in subscriptions work with WooCommerce alone. Offer free or paid trials, Pancake promotion codes, plan changes and subscriber-only WordPress pages.
+* Stores using [WooCommerce Subscriptions](https://woocommerce.com/products/woocommerce-subscriptions/) can use the separate fixed-price integration (beta). Pancake collects renewals and the plugin records each payment in WooCommerce.
 * Request refunds from the WooCommerce order screen.
 
 **Current limitations**
 
-* Check out one linked simple product at a time. Use separate orders for different products. Variable products are unsupported.
-* For subscriptions, use one unit of a simple subscription with equal initial and recurring totals. Weekly, monthly, quarterly and yearly plans are supported. Trials, coupons, sign-up fees, fixed end dates, synchronized billing and plan changes are unsupported.
-* Each WooCommerce product must be linked to a Waffo product by entering its Waffo Product ID.
+* Check out one simple product at a time. Use separate orders for different products. Variable products are unsupported.
+* Built-in subscriptions require a signed-in buyer and one unit of a virtual simple product. Use the regular price. Downloads, shipping, fees, sale prices and WooCommerce coupons are unsupported.
+* For the WooCommerce Subscriptions extension, use one simple subscription with equal initial and recurring totals. This integration excludes trials, coupons, sign-up fees, fixed end dates, synchronized billing and plan changes.
 * Prices are assumed to include tax (WooCommerce setting "Prices entered with tax" = Yes).
 
 A Waffo Pancake merchant account is required. Sign up at [pancake.waffo.ai](https://pancake.waffo.ai).
@@ -42,6 +43,8 @@ This plugin connects to the Waffo Pancake service, operated by Waffo, to create 
 
 * With automatic webhooks enabled, the plugin checks the configured store and environment after you save the gateway settings or upgrade. It reads webhook IDs, channels, URLs, event lists and environment flags. To register an endpoint, it sends this site's HTTPS callback URL, Store ID, environment, channel and event list. To add missing events it sends the matching webhook ID and merged event list.
 * Before checkout, the plugin uses the Waffo Product ID to verify that the product is active in the configured store and matches the order type and, for subscriptions, the billing interval.
+* For built-in subscriptions, the plugin creates a plan using the store ID, product name, price, currency, tax category, cycle, trial settings and a unique reference. It sends a pseudonymous buyer ID to authenticate checkout. Plan changes include the original subscription ID. Reconciliation looks up payments, billing periods and refunds using the store ID and WooCommerce order number.
+* While a live subscription is open, the plugin retains the customer and payment references needed to manage billing. End the subscription before deleting the account or its orders.
 * When a buyer places an order with this payment method, the plugin sends the Waffo Product ID, order currency and total amount, tax category, the WooCommerce order number, the buyer's billing email address and the store's order-received URL, to create a checkout session.
 * When the store manager issues a refund, the plugin sends the Waffo payment ID, refund amount, currency, refund reason and a refund reference.
 * Each checkout also sends a random reference to match notifications to the correct checkout. The plugin sends the Pancake subscription order ID to look up the exact billing period end and to request cancellation.
@@ -71,7 +74,7 @@ This plugin connects to the Waffo Pancake service, operated by Waffo, to create 
    * Merchant ID and Private Key: from Waffo Dashboard → API & Development.
    * Store ID (STO_xxx): from your Waffo store settings.
 4. Enable the gateway, leave Automatic webhooks selected and save. Use your public HTTPS site and an owner or admin API key. WP-Cron runs the setup in the background. Refresh the payment settings to check the result under Webhook setup.
-5. Edit each product you sell through Waffo and enter its Waffo Product ID (PROD_xxx) in the General tab.
+5. For one-time products and products managed by WooCommerce Subscriptions, enter the Waffo Product ID (PROD_xxx) in the General tab. For built-in subscriptions, follow the steps below.
 6. Place a test order and verify the payment in WooCommerce before switching to Production.
 
 **Existing stores and manual setup**
@@ -80,7 +83,15 @@ On upgrade the plugin checks the webhook for this site and environment. It keeps
 
 If your API key cannot manage webhooks, open Waffo Dashboard → Settings → Webhooks. Select HTTP and the matching environment. Use the exact callback URL shown under Webhook setup and select `order.completed`, `checkout.expired`, `refund.succeeded` and `refund.failed`. Turning off Automatic webhooks leaves remote settings unchanged.
 
-**Optional subscription setup (beta)**
+**Built-in subscriptions**
+
+1. On an isolated HTTPS site, set `WP_ENVIRONMENT_TYPE` to `local`, `development` or `staging` and use Test credentials. Enable Built-in subscriptions in the gateway settings, save and check Webhook setup. For manual configuration, select all events shown there and save again to verify. Use Production credentials only on a production site.
+2. Create a virtual simple product, select Pancake subscription and enter a regular price. Choose weekly, monthly, quarterly or yearly billing. Leave Waffo Product ID blank. The first checkout creates the Pancake plan.
+3. Set trial days and a trial price if desired. Zero is a free trial. Enable Pancake coupons to accept codes at checkout. Use the same Plan group on plans buyers can switch between. Returning subscribers in the group do not receive another trial.
+4. Select Member pages and exclude them from shared caches. Clear existing caches. This protects standard WordPress page content. Direct media links and external course systems need separate protection. Removing the last plan from a page makes it public.
+5. Test checkout, renewal and cancellation. Buyers manage their plans under My Account → Pancake subscriptions. Turning off new sign-ups leaves existing billing active. Before deactivating the plugin, stop billing in Pancake and secure restricted pages separately.
+
+**WooCommerce Subscriptions extension (optional beta)**
 
 1. Install and activate WooCommerce Subscriptions. Create a simple subscription and link it to a Pancake subscription product in the same store with matching currency and billing interval.
 2. Enabling subscription sign-ups adds the following events automatically. For manual setup, also select `subscription.activated`, `subscription.payment_succeeded`, `subscription.renewed`, `subscription.past_due`, `subscription.recovered`, `subscription.canceling`, `subscription.uncanceled` and `subscription.canceled`.
@@ -96,17 +107,19 @@ If your API key cannot manage webhooks, open Waffo Dashboard → Settings → We
 
 = Do I need a Waffo account? =
 
-Yes. You need a Waffo Pancake merchant account and products created in the Waffo Dashboard.
+Yes. You need a Waffo Pancake merchant account. Built-in subscription plans are created automatically at checkout.
 
 = Are subscriptions supported? =
 
-Yes, as an opt-in beta for fixed-price plans with WooCommerce Subscriptions. It is off by default. Pancake bills the customer. Subscription updates rely on webhooks. Check failed deliveries in Pancake and retry them after correcting the problem. Turning off new sign-ups leaves existing subscriptions running.
+Yes. Enable Built-in subscriptions to sell plans without a paid extension. Existing WooCommerce Subscriptions products can keep using the separate fixed-price integration. Both options are off by default. Check failed webhook deliveries in Pancake and retry them after correcting the problem.
 
 = What happens when a customer cancels? =
 
 For a cancellation at the end of the current period, WooCommerce uses the exact time reported by Pancake to schedule the end of access. Check the subscription in Pancake if a cancellation cannot be confirmed.
 
 = How do refunds work? =
+
+For built-in subscriptions, a confirmed full refund of the current period removes access. Refunding a payment leaves automatic renewal active. Cancel the subscription separately to stop future billing.
 
 When you click Refund on an order, the plugin submits a refund request to Waffo and WooCommerce records the refund right away. Waffo processes the request asynchronously. If Waffo reports the refund as failed, the plugin removes that refund record from the order, restores the order status and adds an order note. Download permissions removed by that refund are restored with the original usage and expiry. Check the final result in the Waffo Dashboard before requesting another refund.
 

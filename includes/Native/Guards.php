@@ -15,9 +15,12 @@ final class Guards
         add_action('woocommerce_store_api_checkout_update_order_from_request', [self::class,'blocks'], 10, 2);
         add_action('woocommerce_before_pay_action', [self::class,'pay']);
         add_filter('pre_update_option_' . Settings::OPTION_NAME, [self::class,'settings'], 10, 2);
-        add_action('woocommerce_before_delete_order', [self::class,'deletion']);
-        add_action('woocommerce_before_trash_order', [self::class,'deletion']);
-        add_action('delete_user', [self::class,'customer']);
+        // WooCommerce removes order items and customer tokens at priority 10.
+        add_action('woocommerce_before_delete_order', [self::class,'deletion'], 1);
+        add_action('woocommerce_before_trash_order', [self::class,'deletion'], 1);
+        add_action('delete_user', [self::class,'customer'], 1);
+        add_filter('woocommerce_privacy_remove_order_personal_data_props', [self::class,'retain_binding'], 10, 2);
+        add_action('woocommerce_privacy_remove_order_personal_data', [self::class,'erase_binding']);
         add_filter('pre_delete_post', [self::class,'product'], 10, 2);
         add_filter('pre_trash_post', [self::class,'protect_order'], 10, 2);
         add_filter('pre_delete_post', [self::class,'protect_order'], 10, 2);
@@ -48,13 +51,63 @@ final class Guards
 
     private static function locked($order): bool
     {
-        return $order && $order->get_meta(Records::OPEN) === 'yes' && $order->get_meta('_waffo_native_mode') === 'prod';
+        $parent = Records::parent($order);
+        return $parent && Records::ongoing($parent) && $parent->get_meta('_waffo_native_mode') === 'prod';
+    }
+
+    public static function retain_binding(array $props, $order): array
+    {
+        if (self::locked($order)) {
+            unset($props['customer_id'], $props['transaction_id']);
+        }
+        return $props;
+    }
+
+    public static function erase_binding($order): void
+    {
+        if (!$order->get_meta(Records::PLAN) || self::locked($order)) {
+            return;
+        }
+        self::forget_buyer($order);
+        $order->save_meta_data();
+    }
+
+    /** Woo marks erased orders once, even when the active billing references were retained. */
+    public static function finish_erasure(\WC_Order $parent, array $orders): void
+    {
+        foreach ($orders as $id) {
+            if ($id === $parent->get_id()) {
+                continue;
+            }
+            $order = wc_get_order($id);
+            if ($order && $order->get_parent_id() === $parent->get_id() && $order->get_meta(Records::CHARGE)
+                && $order->get_meta('_anonymized') === 'yes') {
+                $order->set_customer_id(0);
+                $order->set_transaction_id('');
+                $order->save();
+            }
+        }
+        if ($parent->get_meta('_anonymized') === 'yes') {
+            self::forget_buyer($parent);
+            $parent->set_customer_id(0);
+            $parent->set_transaction_id('');
+            $parent->save();
+        }
+    }
+
+    private static function forget_buyer(\WC_Order $order): void
+    {
+        $plan = $order->get_meta(Records::PLAN);
+        unset($plan['identity']);
+        $order->update_meta_data(Records::PLAN, $plan);
+        $order->delete_meta_data('_waffo_native_user');
+        $order->delete_meta_data('_waffo_resume');
     }
 
     public static function deletion(int $id): void
     {
         if (self::locked(wc_get_order($id))) {
-            throw new \WC_Data_Exception('waffo_active', __('Cancel the active Pancake subscription before deleting its order.', 'waffo-pancake-for-woocommerce'));
+            throw new \WC_Data_Exception('waffo_active', esc_html__('Cancel the active Pancake subscription before deleting its order.', 'waffo-pancake-for-woocommerce'));
         }
     }
 
@@ -151,16 +204,17 @@ final class Guards
         if (!is_user_logged_in() || $request['payment_method'] !== Settings::GATEWAY_ID
             || $order->get_total() <= 0 || $order->get_coupon_codes()
             || Checkout_Product::from_order($order) instanceof \WP_Error) {
-            throw new \Automattic\WooCommerce\StoreApi\Exceptions\RouteException('waffo_checkout',self::message(),400);
+            throw new \Automattic\WooCommerce\StoreApi\Exceptions\RouteException('waffo_checkout',esc_html(self::message()),400);
         }
     }
 
     public static function pay(\WC_Order $order): void
     {
+        // WC_Form_Handler::pay_action verifies the woocommerce-pay nonce before this hook.
         if (self::contains($order) && (!is_user_logged_in()
             || sanitize_key(wp_unslash($_POST['payment_method'] ?? '')) !== Settings::GATEWAY_ID
             || $order->get_customer_id() !== get_current_user_id() || $order->get_meta(Records::CHARGE))) {
-            throw new \Exception(self::message());
+            throw new \Exception(esc_html(self::message()));
         }
     }
 }

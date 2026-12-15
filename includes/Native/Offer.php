@@ -88,11 +88,13 @@ final class Offer
             'quarterly' => __('quarter', 'waffo-pancake-for-woocommerce'),
             'yearly' => __('year', 'waffo-pancake-for-woocommerce'),
         };
+        /* translators: 1: renewal price, 2: billing interval. */
         $regular = sprintf(__('Renews at %1$s per %2$s until cancelled.', 'waffo-pancake-for-woocommerce'),
             wc_price($offer['price'], ['currency'=>$offer['currency']]), $unit);
         if (!$offer['days']) {
             return $regular;
         }
+        /* translators: 1: trial length in days, 2: total price of the trial. */
         return sprintf(__('First %1$d days for %2$s. ', 'waffo-pancake-for-woocommerce'),
             $offer['days'], wc_price($offer['trial'], ['currency'=>$offer['currency']])) . $regular;
     }

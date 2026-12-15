@@ -68,8 +68,8 @@ final class Subscription_Cancellation
             $subscription->save_meta_data();
         } catch (Waffo_Api_Exception $e) {
             $subscription->add_order_note('Pancake cancellation was not confirmed. Check the Pancake dashboard immediately to prevent further charges.');
-            Waffo_Settings::log('error', 'Cancellation not confirmed for subscription #' . $subscription->get_id());
-            throw new \RuntimeException('Could not confirm cancellation. Contact the store before the next renewal.', 0, $e);
+            Waffo_Settings::log('error', 'Cancellation not confirmed for subscription #' . $subscription->get_id() . ' (HTTP ' . $e->getStatusCode() . ')');
+            throw new \RuntimeException('Could not confirm cancellation. Contact the store before the next renewal.');
         }
     }
 }

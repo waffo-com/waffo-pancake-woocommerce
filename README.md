@@ -2,8 +2,8 @@
 
 WooCommerce payment gateway for [Waffo Pancake](https://pancake.waffo.ai), the
 Merchant of Record for software and digital products. Buyers are redirected to
-the Waffo hosted checkout. Signed webhooks update orders. A polling fallback
-is available for one-time payments.
+the Waffo hosted checkout. Signed webhooks update orders. Scheduled checks
+also reconcile unpaid one-time orders and built-in subscriptions.
 
 ## Installation
 
@@ -83,6 +83,8 @@ One-time products and products managed by WooCommerce Subscriptions need their W
 
 ## Subscription testing
 
+These steps apply to the separate WooCommerce Subscriptions extension. For the built-in option, follow the setup near the top of this page.
+
 Keep production sign-ups disabled until you test on an isolated store. Turning off new sign-ups leaves existing subscriptions running in Pancake.
 
 1. Install [WooCommerce Subscriptions](https://woocommerce.com/products/woocommerce-subscriptions/) on an isolated test store with HTTPS checkout and a webhook endpoint. Use the Pancake Test environment and a Test API key. The extension must allow automatic renewals. A copy of a live store can be locked to manual renewals.
@@ -91,7 +93,7 @@ Keep production sign-ups disabled until you test on an isolated store. Turning o
 4. Under **WooCommerce → Settings → Payments → Waffo Pancake**, enable fixed-price subscriptions. Complete a test checkout and check the first transaction ID. Use [Test Mode](https://docs.waffo.ai/features/test-mode) to simulate a renewal, failure and recovery. Verify one WooCommerce order per charge. Cancel through WooCommerce and check the cancellation in Pancake.
 5. Check missed deliveries in the Pancake dashboard. Review the remote subscription before retrying a cancellation. Plan switches and changes to renewal amounts or dates are outside this integration.
 
-The gateway checks the linked product type and store before creating a session. Every checkout includes a unique reference. For subscriptions the gateway disables trials and hosted promotion codes and sends the Pancake subscription order ID when requesting cancellation. Pancake schedules the charges. WooCommerce records payments and uses the exact billing period end returned by the Pancake API to schedule access after cancellation. The 15-minute order check only covers one-time payments.
+The gateway checks the linked product type and store before creating a session. Every checkout includes a unique reference. For products managed by WooCommerce Subscriptions, the gateway disables trials and hosted promotion codes. Pancake schedules the charges. WooCommerce records payments and uses the exact billing period end returned by the Pancake API to schedule access after cancellation. These products rely on webhook delivery.
 
 ## Requirements
 

@@ -1,6 +1,8 @@
 <?php
 namespace WaffoPancake\Native;
 
+use WaffoPancake\Order\Order_Lock;
+
 /** Page IDs are independent of product visibility. Removing a product must not expose its pages. */
 final class Access
 {
@@ -39,8 +41,20 @@ final class Access
 
     public static function protect(int $product, array $pages): void
     {
+        Order_Lock::run('member_pages', static function () use ($product, $pages) {
+            wp_cache_delete(self::RULES, 'options');
+            if (isset(wp_cache_get('notoptions', 'options')[self::RULES])) {
+                wp_cache_delete('notoptions', 'options');
+            }
+            self::save_pages($product, $pages);
+        });
+    }
+
+    private static function save_pages(int $product, array $pages): void
+    {
         $rules = get_option(self::RULES, []);
-        foreach (array_unique(array_merge(self::pages($product), $pages)) as $page) {
+        $affected = array_unique(array_merge(self::pages($product), $pages));
+        foreach ($affected as $page) {
             if (!self::selectable($page)) {
                 continue;
             }
@@ -54,8 +68,13 @@ final class Access
                 unset($rules[$page]);
             }
         }
-        update_option(self::RULES, $rules, false);
-        foreach (array_keys($rules) as $id) {
+        if ($rules === get_option(self::RULES, [])) {
+            return;
+        }
+        if (!update_option(self::RULES, $rules, false)) {
+            throw new \RuntimeException('Could not save member page permissions.');
+        }
+        foreach ($affected as $id) {
             clean_post_cache($id);
         }
     }
@@ -78,10 +97,7 @@ final class Access
     public static function cache(): void
     {
         if (isset(get_option(self::RULES, [])[get_queried_object_id()])) {
-            if (!defined('DONOTCACHEPAGE')) {
-                define('DONOTCACHEPAGE', true);
-            }
-            nocache_headers();
+            wc_nocache_headers();
         }
     }
 

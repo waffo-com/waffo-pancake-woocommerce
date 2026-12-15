@@ -11,6 +11,10 @@
         "10up/wp_mock": "^1.0"
     },
     "autoload": {
+        "classmap": [
+            "includes/Gateway/class-wc-gateway-waffo-pancake.php",
+            "includes/Gateway/class-waffo-pancake-blocks.php"
+        ],
         "psr-4": {
             "WaffoPancake\\": "includes/"
         }

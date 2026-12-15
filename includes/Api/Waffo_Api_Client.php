@@ -123,13 +123,14 @@ class Waffo_Api_Client
         return $order;
     }
 
-    public function cancel_subscription(string $id, ?string $mode = null): void
+    public function cancel_subscription(string $id, ?string $mode = null): string
     {
         $result = $this->post('/v1/actions/subscription-order/cancel-order', ['orderId' => $id], null, $mode);
         if (($result['data']['orderId'] ?? '') !== $id
             || !in_array($result['data']['status'] ?? null, ['canceling', 'canceled', 'closed'], true)) {
             throw new Waffo_Api_Exception('Pancake did not confirm cancellation.');
         }
+        return $result['data']['status'];
     }
 
     public function issue_session_token(array $payload, ?string $mode = null): array
@@ -256,7 +257,7 @@ class Waffo_Api_Client
         }
 
         if ($expected_mode !== null && wp_remote_retrieve_header($response, 'x-waffo-environment') !== $expected_mode) {
-            throw new Waffo_Api_Exception('Unverified API environment.', $status_code, 'environment_mismatch');
+            throw new Waffo_Api_Exception('Unverified API environment.', (int) $status_code, 'environment_mismatch');
         }
 
         return $decoded;

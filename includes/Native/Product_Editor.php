@@ -42,7 +42,7 @@ final class Product_Editor
             . '</label><select multiple class="wc-enhanced-select" id="waffo_pages" name="waffo_pages[]">';
         foreach (get_pages(['post_status'=>'publish']) as $page) {
             if (Access::selectable($page->ID)) {
-                printf('<option value="%d"%s>%s</option>', $page->ID, selected(in_array($page->ID, $selected, true),true,false), esc_html($page->post_title));
+                printf('<option value="%d"%s>%s</option>', absint($page->ID), selected(in_array($page->ID, $selected, true),true,false), esc_html($page->post_title));
             }
         }
         echo '</select><span class="description">' .
@@ -74,7 +74,7 @@ final class Product_Editor
             return;
         }
         $days = filter_var(wp_unslash($_POST['waffo_days'] ?? '0'), FILTER_VALIDATE_INT);
-        $trial = trim(wp_unslash($_POST['waffo_trial'] ?? ''));
+        $trial = sanitize_text_field(wp_unslash($_POST['waffo_trial'] ?? ''));
         $config = [
             'period'=>sanitize_key(wp_unslash($_POST['waffo_interval'] ?? '')),
             'days'=>$days === false ? -1 : $days,
@@ -90,8 +90,16 @@ final class Product_Editor
             }
             return;
         }
+        try {
+            Access::protect($id, $pages);
+        } catch (\RuntimeException $e) {
+            \WC_Admin_Meta_Boxes::add_error(__('Member pages were not saved. Review their visibility and save again.', 'waffo-pancake-for-woocommerce'));
+            if (!$product->get_meta(Offer::KEY)) {
+                $product->set_status('draft');
+            }
+            return;
+        }
         $product->update_meta_data(Offer::KEY, $config);
-        Access::protect($id, $pages);
     }
 
     private static function description($product): string

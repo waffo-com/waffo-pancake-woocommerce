@@ -8,6 +8,17 @@ final class Webhook_Registration_Test extends TestCase
 {
     private const URL = 'https://shop.example/wordpress/wp-json/waffo-pancake/v1/webhook';
 
+    protected function setUp(): void
+    {
+        \WP_Mock::setUp();
+        \WP_Mock::userFunction('wp_parse_url')->andReturnUsing('parse_url');
+    }
+
+    protected function tearDown(): void
+    {
+        \WP_Mock::tearDown();
+    }
+
     private function hook(array $events, array $override = []): array
     {
         return $override + ['id' => 'primary', 'url' => self::URL, 'events' => $events, 'channel' => 'http', 'testMode' => true];

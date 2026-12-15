@@ -21,8 +21,10 @@ final class Catalog
         return Order_Lock::run(self::key($offer), static function () use ($offer) {
             $api = new Native_Client();
             $key = self::key($offer);
-            $mapping = self::mapping($offer);
             $id = $offer['product'];
+            // The product may have been loaded before a different buyer saved the mapping.
+            wp_cache_delete($id, 'post_meta');
+            $mapping = self::mapping($offer);
             if (empty($mapping['operation'])) {
                 $mapping = ['operation'=>wp_generate_uuid4(), 'name'=>get_the_title($id), 'created'=>time()];
                 if (!update_post_meta($id, $key, $mapping)) {
