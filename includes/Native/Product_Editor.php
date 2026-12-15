@@ -9,8 +9,6 @@ final class Product_Editor
     {
         add_action('woocommerce_product_options_general_product_data', [self::class,'render']);
         add_action('woocommerce_admin_process_product_object', [self::class,'save']);
-        add_action('woocommerce_single_product_summary', [self::class,'summary'], 22);
-        add_filter('woocommerce_get_item_data', [self::class,'details'], 10, 2);
     }
 
     public static function render(): void
@@ -100,38 +98,5 @@ final class Product_Editor
             return;
         }
         $product->update_meta_data(Offer::KEY, $config);
-    }
-
-    private static function description($product): string
-    {
-        $plan = Offer::read($product);
-        if (!$plan) {
-            return '';
-        }
-        foreach (Records::customer(get_current_user_id()) as $order) {
-            $old = $order->get_meta(Records::PLAN);
-            if (!empty(Records::state($order)['started']) && Offer::related($old, $plan)) {
-                $plan['days'] = 0;
-                break;
-            }
-        }
-        return Offer::label($plan) . ($plan['codes'] ? ' ' . __('Enter your code at Pancake checkout.', 'waffo-pancake-for-woocommerce') : '');
-    }
-
-    public static function summary(): void
-    {
-        $label = self::description(wc_get_product(get_the_ID()));
-        if ($label) {
-            echo '<p>' . wp_kses_post($label) . '</p>';
-        }
-    }
-
-    public static function details(array $details, array $item): array
-    {
-        $label = self::description($item['data']);
-        if ($label) {
-            $details[] = ['key'=>__('Subscription', 'waffo-pancake-for-woocommerce'), 'value'=>wp_kses_post($label)];
-        }
-        return $details;
     }
 }

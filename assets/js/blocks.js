@@ -7,12 +7,16 @@
 	const title = decodeEntities( settings.title || 'Waffo Pancake' );
 	const description = decodeEntities( settings.description || '' );
 	const Content = function () {
-		const message = window.wp.data.useSelect( ( select ) => {
+		const data = window.wp.data.useSelect( ( select ) => {
 			const cart = select( 'wc/store/cart' ).getCartData();
-			return cart.extensions?.waffo_pancake?.message;
+			return cart.extensions?.waffo_pancake;
 		}, [] );
-		return createElement( 'div', { role: 'status' }, message || description );
+		return createElement( 'div', { role: 'status' }, data?.message || data?.terms || description );
 	};
+
+	window.wc.blocksCheckout.registerCheckoutFilters( 'waffo-pancake', {
+		totalLabel: ( label, extensions ) => extensions?.waffo_pancake?.trialLabel || label,
+	} );
 
 	window.wc.wcBlocksRegistry.registerPaymentMethod( {
 		name: 'waffo_pancake',

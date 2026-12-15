@@ -54,7 +54,7 @@ final class Account
             $status === 'past_due' => __('Payment overdue', 'waffo-pancake-for-woocommerce'),
             !$access => __('Access ended', 'waffo-pancake-for-woocommerce'),
             $status === 'canceling' => __('Auto-renewal off', 'waffo-pancake-for-woocommerce'),
-            !empty($state['trial']) => __('Trial active', 'waffo-pancake-for-woocommerce'),
+            !empty($state['trial']) && $state['period'] === 1 => __('Trial active', 'waffo-pancake-for-woocommerce'),
             default => __('Active', 'waffo-pancake-for-woocommerce'),
         };
         $items = $order->get_items();
@@ -94,7 +94,11 @@ final class Account
             }
         }
         if (!$admin && $status === 'pending' && $order->get_meta('_waffo_resume') && Checkout::ready()) {
-            self::button($order, 'resume', __('Continue checkout', 'waffo-pancake-for-woocommerce'));
+            if (!empty($state['id'])) {
+                echo '<p>' . esc_html__('Finish payment in the original Pancake tab. If you closed it, check the payment status before cancelling the unpaid order and starting again.', 'waffo-pancake-for-woocommerce') . '</p>';
+            }
+            self::button($order, 'resume', !empty($state['id']) ? __('Check payment status', 'waffo-pancake-for-woocommerce')
+                : __('Continue checkout', 'waffo-pancake-for-woocommerce'));
         }
         if (Subscriptions::cancellable($state)) {
             $switch = $status === 'pending' && $plan['previous'] && !$order->get_meta('_waffo_resume');
@@ -107,7 +111,7 @@ final class Account
             if ($switch) {
                 echo '<p>' . esc_html__('The current plan will still end on its scheduled date. Subscribe again to continue after that date.', 'waffo-pancake-for-woocommerce') . '</p>';
             }
-            self::button($order, 'cancel', __('Confirm cancellation', 'waffo-pancake-for-woocommerce'), $admin);
+            self::button($order, $status === 'pending' ? 'cancel_pending' : 'cancel', __('Confirm cancellation', 'waffo-pancake-for-woocommerce'), $admin);
             echo '</details>';
         }
         if ($admin) {
@@ -165,16 +169,22 @@ final class Account
         }
         nocache_headers();
         try {
-            if ($op === 'cancel') {
-                Subscriptions::cancel($id);
+            if (in_array($op, ['cancel', 'cancel_pending'], true)) {
+                Subscriptions::cancel($id, $op === 'cancel_pending');
             } elseif ($op === 'refresh' && $admin) {
                 Subscriptions::refresh($id);
             } elseif (!$admin && $op === 'change') {
                 $result = self::change($order, $target);
                 self::redirect_to_checkout($result['redirect']);
             } elseif (!$admin && $op === 'resume' && Checkout::ready() && $order->get_meta('_waffo_resume') && Records::ongoing($order)) {
-                $url = (new Native_Client())->redirect($order->get_meta('_waffo_resume'), $order->get_meta(Records::PLAN)['identity']);
-                self::redirect_to_checkout($url);
+                // A hosted link is single-use once Pancake has created a subscription order.
+                Subscriptions::refresh($id);
+                $current = wc_get_order($id);
+                if (Records::owns($current) && $current->get_customer_id() === get_current_user_id()
+                    && Records::ongoing($current) && $current->get_meta('_waffo_resume') && !Records::state($current)) {
+                    $url = (new Native_Client())->redirect($current->get_meta('_waffo_resume'), $current->get_meta(Records::PLAN)['identity']);
+                    self::redirect_to_checkout($url);
+                }
             } else {
                 throw new \RuntimeException('Invalid action.');
             }

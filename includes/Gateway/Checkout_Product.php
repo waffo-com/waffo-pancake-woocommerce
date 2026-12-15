@@ -3,6 +3,7 @@ namespace WaffoPancake\Gateway;
 
 use WaffoPancake\Subscription\Subscription_Checkout;
 use WaffoPancake\Native\Offer;
+use WaffoPancake\Native\Records;
 use WaffoPancake\Native\Checkout;
 
 /** A Pancake session has one product and one server-calculated total. */
@@ -28,7 +29,13 @@ final class Checkout_Product
 
         $item = reset($items);
         $result = self::resolve(count($items), $item['data'], (int) $item['quantity']);
-        return $result instanceof \WP_Error ? $result->get_error_message() : '';
+        if ($result instanceof \WP_Error) {
+            return $result->get_error_message();
+        }
+        if ($result->native && !Records::eligibility(Offer::read($item['data']), get_current_user_id())['available']) {
+            return __('You already have a subscription or an unfinished checkout for this plan. Go to My Account to manage it.', 'waffo-pancake-for-woocommerce');
+        }
+        return '';
     }
 
     public static function resolve(int $lines, $product, int $quantity): self|\WP_Error

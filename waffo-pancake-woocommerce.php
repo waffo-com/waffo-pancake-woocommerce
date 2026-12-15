@@ -69,6 +69,7 @@ add_action('plugins_loaded', function () {
     \WaffoPancake\Product\Waffo_Product_Fields::register();
     \WaffoPancake\Native\Subscriptions::register();
     \WaffoPancake\Native\Product_Editor::register();
+    \WaffoPancake\Native\Storefront::register();
     \WaffoPancake\Native\Account::register();
     \WaffoPancake\Native\Access::register();
     \WaffoPancake\Native\Guards::register();

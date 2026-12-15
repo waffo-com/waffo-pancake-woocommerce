@@ -44,22 +44,11 @@ final class Checkout
                 $plan['origin'] = $state['id'];
                 $plan['previous'] = $origin->get_id();
             }
-            $plan['grant_trial'] = !$origin && $offer['days'] > 0;
-            foreach (Records::customer($user) as $existing) {
-                $old = $existing->get_meta(Records::PLAN);
-                if (!Offer::related($old, $offer)) {
-                    continue;
-                }
-                if ($existing->get_id() === $order->get_id() || $existing->get_id() === $plan['previous']) {
-                    continue;
-                }
-                if (Records::ongoing($existing)) {
-                    throw new \RuntimeException('Finish or manage the current subscription first.');
-                }
-                if (!empty(Records::state($existing)['started'])) {
-                    $plan['grant_trial'] = false;
-                }
+            $eligibility = Records::eligibility($offer, $user, $order->get_id(), $plan['previous']);
+            if (!$eligibility['available']) {
+                throw new \RuntimeException('Finish or manage the current subscription first.');
             }
+            $plan['grant_trial'] = $eligibility['trial'];
             $plan['sku'] = Catalog::resolve($offer);
             $plan['identity'] = $origin ? $source['identity'] : 'wc-' . hash('sha256', Offer::scope() . ':' . $user);
             $payload = [

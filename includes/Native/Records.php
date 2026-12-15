@@ -61,6 +61,25 @@ final class Records
         return $orders;
     }
 
+    /** A buyer can use a trial only once across all products in the same plan group. */
+    public static function eligibility(array $offer, int $user, int $order = 0, int $previous = 0): array
+    {
+        $trial = !$previous && $offer['days'] > 0;
+        foreach (self::customer($user) as $existing) {
+            if (in_array($existing->get_id(), [$order, $previous], true)
+                || !Offer::related($existing->get_meta(self::PLAN), $offer)) {
+                continue;
+            }
+            if (self::ongoing($existing)) {
+                return ['available'=>false, 'trial'=>false];
+            }
+            if (!empty(self::state($existing)['started'])) {
+                $trial = false;
+            }
+        }
+        return ['available'=>true, 'trial'=>$trial];
+    }
+
     public static function bound($order): bool
     {
         return $order && Offer::environment_matches() && $order->get_payment_method() === Settings::GATEWAY_ID

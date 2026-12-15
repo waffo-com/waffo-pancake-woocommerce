@@ -12,6 +12,7 @@ use WaffoPancake\Native\Payments;
 use WaffoPancake\Native\Product_Editor;
 use WaffoPancake\Native\Records;
 use WaffoPancake\Native\Subscriptions;
+use WaffoPancake\Native\Storefront;
 use WaffoPancake\Order\Waffo_Order_Sync;
 use WaffoPancake\Waffo_Settings as S;
 use WaffoPancake\Webhook\Webhook_Setup as H;
@@ -114,6 +115,14 @@ $user = wc_create_new_customer('qa-'.wp_generate_password(9,false).'@example.com
 wp_set_current_user($user);
 $check(is_wp_error(Checkout_Product::resolve(1,$product,2)) && is_wp_error(Checkout_Product::resolve(2,$product,1)), 'Mixed and multi-unit subscriptions blocked');
 $check(!Guards::coupon(true,$product),'Local coupon stacking disabled');
+if (!WC()->cart) {
+    wc_load_cart();
+}
+WC()->cart->empty_cart();
+$check((bool) WC()->cart->add_to_cart($product->get_id()) && str_contains(Storefront::cart_terms()['trialLabel'], 'Due today $0.00')
+    && str_contains(Storefront::cart_terms()['terms'], 'per week until cancelled')
+    && str_contains(Storefront::total('REGULAR'), 'After 3 days') && str_contains(Storefront::total('REGULAR'), 'REGULAR')
+    && WC()->cart->get_total('edit') == 10, 'Trial totals disclose the first charge and preserve the gateway amount');
 $make = static function () use ($product,$user) {
     $order = wc_create_order(['customer_id'=>$user]);
     $order->set_billing_email(wp_get_current_user()->user_email);
@@ -139,6 +148,10 @@ $check(Catalog::resolve($offer)==='PROD_mock' && count($keys)===2,'Offer reused 
 $payload = $posts['/v1/actions/checkout/create-session'][0];
 $check($payload['withTrial'] && $payload['allowPromotionCodes'] && $payload['priceSnapshot']['amount']==='10.00','Trial and coupon use regular subscription price');
 $check($gateway->process_payment($make()->get_id())['result']==='failure','Parallel signup blocked');
+$check(str_contains(Checkout_Product::cart_message(), 'My Account') && Storefront::cart_terms()['trialLabel'] === '',
+    'A pending signup blocks the cart with instructions before another order is created');
+WC()->cart->empty_cart();
+$check(Storefront::total('REGULAR') === 'REGULAR', 'An empty cart retains Woo totals');
 $request = new WP_REST_Request('POST','/wc/store/v1/checkout');
 $request['payment_method'] = 'cod';
 $blocked = false;
@@ -211,6 +224,16 @@ $apiOrder['currentPeriodEnd'] = gmdate('Y-m-d\TH:i:s.000\Z',time()+604800);
 Subscriptions::batch();
 $state = Records::state(wc_get_order($id));
 $check(count($state['orders'])===2 && wc_get_order($state['orders'][2])->get_total()==10,'Reconciliation recovers the original price after a catalog change');
+$apiOrder['isInTrial'] = true;
+$apiOrder['status'] = 'trialing';
+Subscriptions::refresh($id);
+ob_start();
+Account::details(wc_get_order($id));
+$summary = ob_get_clean();
+$check(str_contains($summary,'Active') && !str_contains($summary,'Trial active'), 'A paid renewal ends the trial label even if the remote trial flag lags');
+$apiOrder['isInTrial'] = false;
+$apiOrder['status'] = 'active';
+Subscriptions::refresh($id);
 $expectRejected = static function () use ($id) {
     try {
         Subscriptions::refresh($id);
@@ -255,7 +278,7 @@ if ($mode==='prod') {
 }
 $renewal->set_total('11');
 $renewal->save();
-Subscriptions::cancel($id);
+Subscriptions::cancel($id, false);
 $check(count($posts['/v1/actions/subscription-order/cancel-order'])===1 && Records::state(wc_get_order($id))['status']==='canceling',
     'A historical amount discrepancy cannot prevent verified cancellation');
 $renewal->set_total('10');
@@ -287,6 +310,10 @@ $apiOrder['status']='active';
 $check($expectRejected() && !Access::allowed($page),'A delayed active snapshot cannot reopen a terminated subscription');
 $product->set_regular_price('10');
 $product->save();
+WC()->cart->add_to_cart($product->get_id());
+$check(!Checkout_Product::cart_message() && Storefront::cart_terms()['trialLabel'] === '' && Storefront::total('NORMAL') === 'NORMAL',
+    'A returning buyer sees the regular rate without another trial');
+WC()->cart->empty_cart();
 $repeat = $make();
 $check($gateway->process_payment($repeat->get_id())['result']==='success'
     && !$posts['/v1/actions/checkout/create-session'][1]['withTrial'],'Returning subscribers cannot claim the trial twice');
@@ -311,8 +338,25 @@ $apiOrder['currentPeriodEnd'] = gmdate('Y-m-d\TH:i:s.000\Z',time()+3600);
 $discounted = ['id'=>'PAY_return','orderId'=>'ORD_return'] + $charge(1,'8.00');
 $discounted['snapshotAmountDetails']['listTotal'] = '10.00';
 $discounted['snapshotAmountDetails']['discountAmount'] = '2.00';
-$apiOrder['payments'] = [$discounted];
+$paidSnapshot = $apiOrder;
+$apiOrder['status'] = 'pending';
+$apiOrder['currentPeriodNumber'] = null;
+$apiOrder['currentPeriodEnd'] = null;
+$apiOrder['payments'] = [];
 Subscriptions::refresh($source->get_id());
+ob_start();
+Account::details(wc_get_order($source->get_id()));
+$pending = ob_get_clean();
+$check(str_contains($pending, 'Check payment status') && !str_contains($pending,'Continue checkout')
+    && str_contains($pending,'op=cancel_pending') && str_contains($pending,'Cancel unpaid order'), 'A consumed checkout link offers payment status and cancellation instead of an expired link');
+$apiOrder = $paidSnapshot;
+$apiOrder['payments'] = [$discounted];
+Subscriptions::cancel($source->get_id(), true);
+$check(Records::state(wc_get_order($source->get_id()))['status'] === 'active',
+    'A payment received before cancellation is reconciled without stopping renewal');
+Subscriptions::cancel($source->get_id(), true);
+$check(count($posts['/v1/actions/subscription-order/cancel-order'])===1 && $apiOrder['status']==='active',
+    'A stale unpaid-order action cannot cancel an already paid subscription');
 $source = wc_get_order($source->get_id());
 $check($source->get_total()==8 && Access::allowed($page),'A verified Pancake coupon records the discounted price and grants access');
 $target = new WC_Product_Simple();

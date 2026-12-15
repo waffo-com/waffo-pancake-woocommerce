@@ -5,6 +5,7 @@ namespace WaffoPancake\Gateway;
 
 use Automattic\WooCommerce\Blocks\Payments\Integrations\AbstractPaymentMethodType;
 use WaffoPancake\Subscription\Subscription_Checkout;
+use WaffoPancake\Native\Storefront;
 
 if (!defined('ABSPATH')) {
     exit;
@@ -23,8 +24,10 @@ class Waffo_Pancake_Blocks extends AbstractPaymentMethodType
         woocommerce_store_api_register_endpoint_data([
             'endpoint'        => 'cart',
             'namespace'       => 'waffo_pancake',
-            'data_callback'   => static fn () => ['message' => Checkout_Product::cart_message()],
+            'data_callback'   => static fn () => ['message' => Checkout_Product::cart_message()] + Storefront::cart_terms(),
             'schema_callback' => static fn () => [
+                'terms' => ['type' => 'string', 'readonly' => true, 'context' => ['view']],
+                'trialLabel' => ['type' => 'string', 'readonly' => true, 'context' => ['view']],
                 'message' => ['type' => 'string', 'readonly' => true, 'context' => ['view']],
             ],
             'schema_type'     => ARRAY_A,
@@ -47,7 +50,7 @@ class Waffo_Pancake_Blocks extends AbstractPaymentMethodType
         wp_register_script(
             'waffo-pancake-blocks',
             plugins_url('assets/js/blocks.js', WAFFO_PANCAKE_WC_PLUGIN_FILE),
-            ['wc-blocks-registry', 'wc-settings', 'wp-element', 'wp-html-entities', 'wp-data', 'wc-blocks-data-store'],
+            ['wc-blocks-registry', 'wc-blocks-checkout', 'wc-settings', 'wp-element', 'wp-html-entities', 'wp-data', 'wc-blocks-data-store'],
             WAFFO_PANCAKE_WC_VERSION,
             true
         );

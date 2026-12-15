@@ -51,14 +51,17 @@ final class Subscriptions
         });
     }
 
-    public static function cancel(int $id): void
+    public static function cancel(int $id, bool $pendingOnly): void
     {
-        Order_Lock::run($id, static function () use ($id) {
+        Order_Lock::run($id, static function () use ($id, $pendingOnly) {
             $order = wc_get_order($id);
             if (!Records::bound($order)) {
                 throw new \RuntimeException('Unknown subscription.');
             }
             $state = Records::state($order);
+            if ($pendingOnly && ($state['status'] ?? '') !== 'pending') {
+                return;
+            }
             if (!self::cancellable($state)) {
                 throw new \RuntimeException('Subscription is no longer cancellable.');
             }
@@ -68,6 +71,11 @@ final class Subscriptions
                 throw new \RuntimeException('Cannot verify the subscription.');
             }
             $status = $remote['status'];
+            if ($state['status'] === 'pending' && $status !== 'pending') {
+                // A stale "Cancel unpaid order" action must never cancel a newly paid plan.
+                self::update($order);
+                return;
+            }
             if (self::cancellable($remote)) {
                 $status = (new Native_Client())->cancel($state['id']);
             } elseif ($status !== 'canceling' && !in_array($status, self::TERMINAL, true)) {
