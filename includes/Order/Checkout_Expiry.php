@@ -2,6 +2,8 @@
 namespace WaffoPancake\Order;
 
 use Automattic\WooCommerce\Utilities\OrderUtil;
+use WaffoPancake\Native\Records;
+use WaffoPancake\Native\Subscriptions;
 use WaffoPancake\Subscription\Subscription_Checkout;
 use WaffoPancake\Subscription\Subscription_Sync;
 use WaffoPancake\Waffo_Settings;
@@ -23,6 +25,12 @@ final class Checkout_Expiry
                 'meta_query' => $filter, 'numberposts' => 2, 'fields' => 'ids',
             ]);
         if (count($ids) === 1) {
+            $order = wc_get_order($ids[0]);
+            if ($order && $order->get_meta(Records::PLAN)) {
+                // A scheduled plan change can outlive the checkout session.
+                Subscriptions::refresh((int)$ids[0]);
+                return;
+            }
             Order_Lock::run($ids[0], static fn () => self::expire($ids[0], $session));
         }
     }

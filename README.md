@@ -15,6 +15,21 @@ is available for one-time payments.
 
 For a manual installation, download the ZIP from the WordPress.org page and upload it under **Plugins → Add New Plugin → Upload Plugin**. GitHub's source archives omit the Composer autoloader.
 
+## Built-in subscriptions on this branch (unreleased)
+
+WooCommerce and this plugin are sufficient for recurring access to WordPress pages. Existing one-time and WooCommerce Subscriptions products keep their own checkout flows. Existing subscribers stay on their original billing terms.
+
+1. Use an isolated HTTPS site with `WP_ENVIRONMENT_TYPE` set to `local`, `development` or `staging` and Pancake **Test** credentials. In **WooCommerce → Settings → Payments → Waffo Pancake**, enable **Built-in subscriptions**, save and check **Webhook setup**. If you manage webhooks manually, subscribe to every displayed event, then save again to verify. Production credentials require a production WordPress site.
+2. Create a **Simple product**, select **Virtual** and **Pancake subscription**, and enter its regular tax-inclusive price. Choose weekly, monthly, quarterly or yearly billing. Leave **Waffo Product ID** blank. The first checkout creates the corresponding Pancake product. Price, trial or cycle changes apply to new sign-ups.
+3. For a trial, set the number of days and enter zero for free access or a price below the regular price. Set days to zero to skip the trial. A returning subscriber or a buyer switching plans in the same group does not get another trial.
+4. To accept codes created in Pancake, enable **Pancake coupons**. Buyers enter them on the hosted payment page. WooCommerce coupons, sale prices, shipping, additional fees, downloadable products and mixed carts are excluded. A signed-in buyer checks out one unit at a time.
+5. Enter the same **Plan group** on products that buyers can switch between. Under **My Account → Pancake subscriptions**, buyers review changes at Pancake checkout, including any credit and the effective date. A scheduled downgrade keeps the current access until the switch. [Canceling a confirmed switch](https://docs.waffo.ai/api-reference/endpoints/subscriptions/cancel-subscription) stops the next plan. The original plan still ends on its scheduled date.
+6. Select **Member pages** on each product. Anyone with a qualifying plan can read the page. This setting applies to existing subscribers too. Removing the last plan makes a page public. Purge shared caches and exclude restricted pages and logged-in traffic. This protects standard WordPress page content only. Media links, downloads, third-party course platforms and external apps require separate access controls.
+
+Each verified payment is recorded once in WooCommerce. The original order links to renewals, cancellation and a status check. Signed webhooks and a scheduled check reconcile the same records. Buyers can stop renewal in My Account and retain access until the paid term ends. A confirmed full refund of the current period removes its access. Refunding a payment leaves automatic renewal unchanged.
+
+**Before disabling the plugin**, stop remote billing separately and protect any private pages another way. To pause only new sales, turn off **Built-in subscriptions** and leave the plugin active.
+
 ## Supported in 0.1.7
 
 - One linked simple product per order, including multiple units. Check out different products separately.
@@ -64,8 +79,7 @@ Refresh the payment settings after WP-Cron runs. **Webhook setup** shows the res
 
 Saving the settings runs another check. Turning off automatic setup or disabling the gateway leaves remote subscriptions unchanged.
 
-Each WooCommerce product that uses this gateway needs its Waffo Product ID set
-in the product edit screen.
+One-time products and products managed by WooCommerce Subscriptions need their Waffo Product ID set in the product edit screen.
 
 ## Subscription testing
 
@@ -103,13 +117,14 @@ composer install
 vendor/bin/phpunit
 ```
 
-On a disposable WordPress installation with WooCommerce and this build active, run the following from the repository root. The scripts create fixture orders and suppress email. The subscription test requires the extension and uses simulated API responses.
+On a disposable WordPress installation with WooCommerce and this build active, run the following from the repository root. The scripts create fixture orders and suppress email. Run `native.php` with WooCommerce Subscriptions disabled. Activate the extension only for `subscriptions.php`. Both suites simulate API responses.
 
 ```bash
 wp eval-file tests/Integration/reconciliation.php --path=/path/to/wordpress
 wp eval-file tests/Integration/webhook-setup.php --path=/path/to/wordpress
 wp eval-file tests/Integration/webhook-authorization.php --path=/path/to/wordpress
 wp eval-file tests/Integration/checkout.php --path=/path/to/wordpress
+wp eval-file tests/Integration/native.php --path=/path/to/wordpress
 wp eval-file tests/Integration/subscriptions.php --path=/path/to/wordpress
 ```
 

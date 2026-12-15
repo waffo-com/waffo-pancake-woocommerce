@@ -40,12 +40,23 @@ final class Webhook_Setup
 
     public static function events(): array
     {
-        return Webhook_Registration::events(Waffo_Settings::get('subscriptions') === 'yes');
+        $native = Waffo_Settings::get('native') === 'yes';
+        $events = Webhook_Registration::events($native || Waffo_Settings::get('subscriptions') === 'yes');
+        return $native ? array_merge($events, [
+            'subscription.plan_changed', 'subscription.plan_change_scheduled', 'subscription.plan_change_failed',
+        ]) : $events;
+    }
+
+    public static function verified(): bool
+    {
+        $state = get_option(self::STATE, []);
+        return ($state['status'] ?? '') === 'ready' && ($state['key'] ?? '') === self::fingerprint();
     }
 
     private static function enabled(): bool
     {
-        return Waffo_Settings::get('enabled') === 'yes' && Waffo_Settings::get('auto_webhook', 'yes') === 'yes'
+        return Waffo_Settings::get('enabled') === 'yes'
+            && (Waffo_Settings::get('auto_webhook', 'yes') === 'yes' || Waffo_Settings::get('native') === 'yes')
             && Waffo_Settings::is_api_configured() && Waffo_Settings::store_id() !== '';
     }
 
@@ -142,6 +153,9 @@ final class Webhook_Setup
         }
         $client = new Webhook_Client(Waffo_Settings::make_api_client(), Waffo_Settings::store_id(), $mode);
         $plan = Webhook_Registration::plan($client->all(), $url, $mode === 'test', self::events(), $job['create']);
+        if ($plan['status'] === 'write' && Waffo_Settings::get('auto_webhook', 'yes') !== 'yes') {
+            return 'manual';
+        }
         if ($plan['status'] !== 'write' || !self::current($job)) {
             return $plan['status'];
         }

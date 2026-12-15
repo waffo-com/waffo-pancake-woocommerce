@@ -4,7 +4,7 @@ namespace WaffoPancake\Order;
 /** Serialize checkout, webhook and reconciliation writes for one parent order. */
 final class Order_Lock
 {
-    public static function run(int $id, callable $operation): mixed
+    public static function run(int|string $id, callable $operation): mixed
     {
         global $wpdb;
         $name = 'waffo_order_lock_' . $id;

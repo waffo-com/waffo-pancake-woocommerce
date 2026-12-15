@@ -51,6 +51,7 @@ final class Refund_Entitlements
         if ($refund && $refund->get_parent_id() === $order_id && $refund->get_meta(self::STATE) === 'creating') {
             $refund->update_meta_data(self::STATE, 'pending');
             $refund->save_meta_data();
+            do_action('waffo_pancake_refund_pending', $order_id);
         }
     }
 
@@ -80,6 +81,11 @@ final class Refund_Entitlements
             throw new \RuntimeException('WooCommerce is still recording this refund. Retry delivery.');
         }
         return $state === 'confirmed';
+    }
+
+    public static function pending(object $refund): bool
+    {
+        return in_array($refund->get_meta(self::STATE), ['pending','creating'], true);
     }
 
     public static function confirm(object $order, object $refund): void

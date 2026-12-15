@@ -135,6 +135,7 @@ class Waffo_Reconcile_Scheduler
             'order' => 'ASC',
             'meta_query' => [
                 ['key' => Subscription_Checkout::SUBSCRIPTION, 'compare' => 'NOT EXISTS'],
+                ['key' => \WaffoPancake\Native\Records::PLAN, 'compare' => 'NOT EXISTS'],
                 ['key' => Checkout_Attempt::SESSION, 'compare' => 'EXISTS'],
             ],
         ];

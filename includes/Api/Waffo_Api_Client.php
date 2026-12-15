@@ -48,9 +48,9 @@ class Waffo_Api_Client
     /**
      * 创建收银台checkout session，供process_payment真实实现调用以获取跳转用的hosted URL。
      */
-    public function create_checkout_session(array $payload, string $attempt): array
+    public function create_checkout_session(array $payload, string $attempt, ?string $mode = null): array
     {
-        $response = $this->post('/v1/actions/checkout/create-session', $payload, $attempt);
+        $response = $this->post('/v1/actions/checkout/create-session', $payload, $attempt, $mode);
         $session = $response['data'] ?? null;
         if (empty($session['sessionId']) || empty($session['checkoutUrl'])) {
             throw new Waffo_Api_Exception('Missing Waffo checkout session.');
@@ -90,7 +90,11 @@ class Waffo_Api_Client
             throw new Waffo_Api_Exception('The subscription period is not available yet.');
         }
 
-        $value = $order['currentPeriodEnd'] ?? null;
+        return self::period_end($order['currentPeriodEnd'] ?? null);
+    }
+
+    public static function period_end(?string $value): int
+    {
         if (is_string($value)) {
             foreach ([\DateTimeInterface::RFC3339_EXTENDED, \DateTimeInterface::RFC3339] as $format) {
                 $date = \DateTimeImmutable::createFromFormat($format, $value);
@@ -119,23 +123,18 @@ class Waffo_Api_Client
         return $order;
     }
 
-    public function cancel_subscription(string $id): void
+    public function cancel_subscription(string $id, ?string $mode = null): void
     {
-        $result = $this->post('/v1/actions/subscription-order/cancel-order', ['orderId' => $id]);
+        $result = $this->post('/v1/actions/subscription-order/cancel-order', ['orderId' => $id], null, $mode);
         if (($result['data']['orderId'] ?? '') !== $id
             || !in_array($result['data']['status'] ?? null, ['canceling', 'canceled', 'closed'], true)) {
             throw new Waffo_Api_Exception('Pancake did not confirm cancellation.');
         }
     }
 
-    /**
-     * 为Customer Session Token预留，收银台前端鉴权场景，当前无调用方。
-     * 插件当前设计走商户服务端直接创建checkout session拿hosted URL跳转，
-     * 不需要走Customer Session Token这条路径；保留此方法以便未来该场景启用时可直接复用。
-     */
-    public function issue_session_token(array $payload): array
+    public function issue_session_token(array $payload, ?string $mode = null): array
     {
-        $response = $this->post('/v1/actions/auth/issue-session-token', $payload);
+        $response = $this->post('/v1/actions/auth/issue-session-token', $payload, null, $mode);
         return $response['data'];
     }
 

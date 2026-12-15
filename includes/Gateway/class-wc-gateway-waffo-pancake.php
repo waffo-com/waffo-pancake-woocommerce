@@ -112,6 +112,13 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
                 'description' => 'Tax category for pricing (e.g. "digital_goods", "saas"). See your Waffo Dashboard for valid values. Note: this gateway assumes your WooCommerce prices include tax (WooCommerce setting "Prices entered with tax" = Yes). If your store uses tax-exclusive pricing, contact support before enabling this gateway.',
                 'default'     => 'digital_goods',
             ],
+            'native' => [
+                'title' => __('Built-in subscriptions', 'waffo-pancake-for-woocommerce'),
+                'type' => 'checkbox',
+                'label' => __('Enable Pancake subscriptions without an extra extension', 'waffo-pancake-for-woocommerce'),
+                'description' => __('Save, check webhook setup, then edit a virtual simple product. The first checkout creates its Pancake plan. Disabling sales does not stop existing charges. Keep the plugin active for protected pages.', 'waffo-pancake-for-woocommerce'),
+                'default' => 'no',
+            ],
             'debug' => [
                 'title'   => 'Debug Log',
                 'type'    => 'checkbox',
@@ -194,6 +201,9 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
             return ['result' => 'failure'];
         }
 
+        if ($product->native) {
+            return \WaffoPancake\Native\Checkout::start($order);
+        }
         $subscription_id = $product->period !== null ? Subscription_Checkout::for_order($order, $product->period) : null;
         if ($subscription_id instanceof \WP_Error) {
             wc_add_notice($subscription_id->get_error_message(), 'error');

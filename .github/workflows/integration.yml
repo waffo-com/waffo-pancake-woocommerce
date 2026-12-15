@@ -60,7 +60,7 @@ jobs:
           echo "<?php add_filter('pre_wp_mail', '__return_true');" > wp-content/mu-plugins/no-mail.php
       - name: Test checkout, webhook setup and delivery, refunds and reconciliation
         run: |
-          for suite in reconciliation checkout webhook-authorization webhook-setup; do
+          for suite in reconciliation checkout webhook-authorization webhook-setup native; do
             wp eval-file "$GITHUB_WORKSPACE/tests/Integration/$suite.php" --path="$RUNNER_TEMP/wordpress"
           done
       - name: Test subscriptions using public Core and simulated gateway eligibility

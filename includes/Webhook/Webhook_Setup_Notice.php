@@ -23,9 +23,13 @@ final class Webhook_Setup_Notice
     public static function description(): string
     {
         $status = Webhook_Setup::status();
-        $text = \WaffoPancake\Waffo_Settings::get('auto_webhook', 'yes') === 'yes'
+        $native = \WaffoPancake\Waffo_Settings::get('native') === 'yes';
+        $text = $native || \WaffoPancake\Waffo_Settings::get('auto_webhook', 'yes') === 'yes'
             ? self::message($status)
             : __('Automatic setup is off. Existing webhooks are unchanged.', 'waffo-pancake-for-woocommerce');
+        if ($native && !\WaffoPancake\Native\Offer::environment_matches()) {
+            $text .= ' ' . __('Built-in subscriptions are unavailable. Use Test on a local, development or staging WordPress site, and Production on a production site.', 'waffo-pancake-for-woocommerce');
+        }
         if ($status !== 'ready') {
             $text .= ' ' . __('For manual setup, use Waffo Dashboard → Settings → Webhooks. Select HTTP and the matching Test or Production environment. Save gateway settings to retry.', 'waffo-pancake-for-woocommerce');
         }
@@ -44,7 +48,7 @@ final class Webhook_Setup_Notice
             'environment' => __('Check that the API key matches the selected environment. Production setup requires a production site.', 'waffo-pancake-for-woocommerce'),
             'https' => __('Automatic webhook setup requires the public HTTPS address of this store.', 'waffo-pancake-for-woocommerce'),
             'unmatched' => __('No webhook matched this site after upgrading. Verify the address below and save gateway settings to register it.', 'waffo-pancake-for-woocommerce'),
-            'manual' => __('This webhook is paused or has multiple matches. Check its events in Pancake.', 'waffo-pancake-for-woocommerce'),
+            'manual' => __('Check the webhook address, status and required events in Pancake.', 'waffo-pancake-for-woocommerce'),
             'scheduler' => __('Webhook setup could not be scheduled. Check WP-Cron.', 'waffo-pancake-for-woocommerce'),
             default => __('Webhook setup could not be confirmed. Check the store ID, permissions and existing webhooks in Pancake.', 'waffo-pancake-for-woocommerce'),
         };

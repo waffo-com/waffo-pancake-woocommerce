@@ -2,11 +2,13 @@
 namespace WaffoPancake\Gateway;
 
 use WaffoPancake\Subscription\Subscription_Checkout;
+use WaffoPancake\Native\Offer;
+use WaffoPancake\Native\Checkout;
 
 /** A Pancake session has one product and one server-calculated total. */
 final class Checkout_Product
 {
-    private function __construct(public readonly string $id, public readonly ?string $period)
+    private function __construct(public readonly string $id, public readonly ?string $period, public readonly bool $native = false)
     {
     }
 
@@ -45,6 +47,16 @@ final class Checkout_Product
             ));
         }
 
+        $offer = Offer::read($product);
+        if ($offer) {
+            if (!is_user_logged_in()) {
+                return new \WP_Error('waffo_login', __('Sign in before subscribing.', 'waffo-pancake-for-woocommerce'));
+            }
+            if ($quantity !== 1 || !Offer::eligible($product, $offer) || !Checkout::ready()) {
+                return new \WP_Error('waffo_plan', __('Choose one available subscription. If it is unavailable, contact the store.', 'waffo-pancake-for-woocommerce'));
+            }
+            return new self('', $offer['period'], true);
+        }
         $id = trim((string) $product->get_meta('_waffo_product_id'));
         if (!preg_match('/^PROD_[a-zA-Z0-9]+$/D', $id)) {
             return new \WP_Error('waffo_product_unlinked', __(

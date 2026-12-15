@@ -20,7 +20,7 @@ class Waffo_Product_Fields
         woocommerce_wp_text_input([
             'id'          => '_waffo_product_id',
             'label'       => 'Waffo Product ID',
-            'description' => 'The corresponding product ID (PROD_xxx) created in your Waffo Dashboard. Required to accept payments for this product via Waffo Pancake. Use a matching one-time product or a simple subscription with the same billing period.',
+            'description' => __('Leave blank for built-in Pancake subscriptions. For one-time products and WooCommerce Subscriptions, enter the matching Pancake product ID (PROD_xxx).', 'waffo-pancake-for-woocommerce'),
             'desc_tip'    => true,
             'value'       => get_post_meta($post->ID, '_waffo_product_id', true),
         ]);

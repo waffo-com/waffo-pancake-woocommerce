@@ -67,6 +67,11 @@ add_action('plugins_loaded', function () {
     });
 
     \WaffoPancake\Product\Waffo_Product_Fields::register();
+    \WaffoPancake\Native\Subscriptions::register();
+    \WaffoPancake\Native\Product_Editor::register();
+    \WaffoPancake\Native\Account::register();
+    \WaffoPancake\Native\Access::register();
+    \WaffoPancake\Native\Guards::register();
 
     \WaffoPancake\Subscription\Subscription_Cancellation::register();
     \WaffoPancake\Order\Refund_Entitlements::register();

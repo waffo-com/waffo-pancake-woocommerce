@@ -4,6 +4,8 @@ namespace WaffoPancake\Order;
 use WaffoPancake\Subscription\Subscription_Checkout;
 use WaffoPancake\Subscription\Subscription_Sync;
 use WaffoPancake\Waffo_Settings;
+use WaffoPancake\Native\Records;
+use WaffoPancake\Native\Subscriptions;
 
 /** Authorized order transitions shared by webhook delivery and WP-Cron. */
 class Waffo_Order_Sync
@@ -52,7 +54,7 @@ class Waffo_Order_Sync
         }
         return Order_Lock::run((int) $wc_order_id, function () use ($wc_order_id, $data, $source) {
             $order = $this->load($wc_order_id);
-            if (!$order || $order->get_meta(Subscription_Checkout::SUBSCRIPTION)) {
+            if (!$order || $order->get_meta(Records::PLAN) || $order->get_meta(Subscription_Checkout::SUBSCRIPTION)) {
                 return false;
             }
 
@@ -99,7 +101,7 @@ class Waffo_Order_Sync
         }
         return Order_Lock::run((int) $wc_order_id, function () use ($wc_order_id, $reason, $reference) {
             $order = $this->load($wc_order_id);
-            if (!$order || $order->get_meta(Subscription_Checkout::SUBSCRIPTION)
+            if (!$order || $order->get_meta(Records::PLAN) || $order->get_meta(Subscription_Checkout::SUBSCRIPTION)
                 || !Checkout_Attempt::matches($order, $reference) || !Checkout_Attempt::unpaid($order)) {
                 return false;
             }
@@ -132,13 +134,22 @@ class Waffo_Order_Sync
         }
 
         if (str_starts_with($type, 'refund.') && $this->is_valid_order_id($wc_order_id)) {
+            $parent = $this->load($wc_order_id);
+            if ($parent && $parent->get_meta(Records::PLAN)) {
+                if (!Records::owns($parent)) {
+                    return;
+                }
+                Subscriptions::refresh((int)$wc_order_id, $data);
+            }
             Order_Lock::run((int) $wc_order_id, fn () => $this->refund($wc_order_id, $type, $data, $event));
             return;
         }
 
         if (str_starts_with($type, 'subscription.')) {
             $order = $this->load($wc_order_id);
-            if ($order && $order->get_meta(Subscription_Checkout::SUBSCRIPTION)) {
+            if ($order && $order->get_meta(Records::PLAN)) {
+                Subscriptions::refresh((int)$wc_order_id, $data);
+            } elseif ($order && $order->get_meta(Subscription_Checkout::SUBSCRIPTION)) {
                 if (!Subscription_Checkout::installed()) {
                     throw new \RuntimeException('WooCommerce Subscriptions must be active to process renewals.');
                 }
@@ -157,7 +168,19 @@ class Waffo_Order_Sync
             return;
         }
 
-        if ($order->get_meta(Subscription_Checkout::SUBSCRIPTION)) {
+        if ($order->get_meta(Records::PLAN)) {
+            $state = Records::state($order);
+            $target = $state['orders'][$data['periodNumber'] ?? 0] ?? null;
+            if (!$target || ($state['id'] ?? null) !== ($data['orderId'] ?? '')
+                || ($data['orderMetadata']['wooCheckout'] ?? '') !== Checkout_Attempt::reference($order)
+                || empty($data['paymentId'])) {
+                return;
+            }
+            $order = wc_get_order($target);
+            if (!$order || $order->get_meta(self::META_PAYMENT_ID) !== $data['paymentId']) {
+                return;
+            }
+        } elseif ($order->get_meta(Subscription_Checkout::SUBSCRIPTION)) {
             $order = Subscription_Sync::refund_order($order, $data);
             if (!$order) {
                 return;
@@ -191,19 +214,25 @@ class Waffo_Order_Sync
             }
         }
 
+        self::settle_refund($order, $target, $type === 'refund.succeeded');
+    }
+
+    /** Identical terminal effects for signed delivery and a verified refund lookup. */
+    public static function settle_refund(object $order, ?object $target, bool $succeeded): void
+    {
         if ($target && Refund_Entitlements::confirmed($target)) {
             return;
         }
-        if ($type === 'refund.succeeded') {
+        if ($succeeded) {
             if ($target) {
                 Refund_Entitlements::confirm($order, $target);
             }
             return;
         }
-        $this->roll_back_refund($order, $target);
+        self::roll_back_refund($order, $target);
     }
 
-    private function roll_back_refund(object $order, ?object $target): void
+    private static function roll_back_refund(object $order, ?object $target): void
     {
         if ($target === null) {
             $order->add_order_note('Waffo Pancake refund failed, but the matching WooCommerce refund record was not found. Please review this order\'s refunds manually.');
@@ -230,7 +259,6 @@ class Waffo_Order_Sync
             (string) $refund_id,
             (string) $refund_amount
         ));
-        ($this->log)(sprintf('Rolled back WooCommerce refund #%s on order after refund.failed', (string) $refund_id));
     }
 
     private function load(string $wc_order_id): ?object
