@@ -59,7 +59,7 @@ class Waffo_Api_Client
     }
 
     /** Prevent a mismatched product ID from turning a one-time purchase into recurring billing. */
-    public function verify_product(string $id, string $store, ?string $period): void
+    public function verify_product(string $id, string $store, ?string $period, string $mode): void
     {
         $selection = $period === null
             ? 'onetimeProduct(id: $id) { id storeId status }'
@@ -67,7 +67,7 @@ class Waffo_Api_Client
         $result = $this->post('/v1/graphql', [
             'query'     => 'query CheckoutProduct($id: String!) { product: ' . $selection . ' }',
             'variables' => ['id' => $id],
-        ]);
+        ], null, $mode);
         $product = $result['data']['product'] ?? [];
         if (!empty($result['errors']) || $store === '' || ($product['storeId'] ?? '') !== $store
             || ($product['id'] ?? '') !== $id || ($product['status'] ?? '') !== 'active'
@@ -139,17 +139,45 @@ class Waffo_Api_Client
         return $response['data'];
     }
 
-    /**
-     * 创建退款工单，供process_refund真实实现调用。
-     *
-     * @param string $amount 必须用 Waffo_Money::to_display_string() 生成，不要手工拼接，
-     *                        尤其零小数货币（如JPY）没有小数位，手工拼接容易出错。
-     */
-    /**
-     * @param string|null $merchant_ref 商户侧退款标识（refundTicketMerchantExternalId，≤128字符），
-     *                                  Waffo会在 refund.* webhook 里原样带回，用于定位对应的WC退款记录
-     */
-    public function create_refund_ticket(string $payment_id, string $amount, string $currency, string $reason, ?string $merchant_ref = null): array
+    public function verify_store(string $store, string $mode): void
+    {
+        $result = $this->post('/v1/graphql', [
+            'query'=>'query VerifyStore($id:String!){store(id:$id){id}}',
+            'variables'=>['id'=>$store],
+        ], null, $mode);
+        if (!$store || !empty($result['errors']) || ($result['data']['store']['id'] ?? '') !== $store) {
+            throw new Waffo_Api_Exception('Cannot verify the configured store.');
+        }
+    }
+
+    public function refund_status(string $reference, string $payment, string $amount, string $currency, string $mode): ?string
+    {
+        $result = $this->post('/v1/graphql', [
+            'query' => 'query RefundStatus($reference:String!, $payment:String!) {
+                refundTickets(limit:2, filter:{refundTicketMerchantExternalId:{eq:$reference}, subjectId:{eq:$payment}}) {
+                    status subjectId refundTicketMerchantExternalId versionData {requestedAmount {amount currency}}
+                }
+            }',
+            'variables' => compact('reference', 'payment'),
+        ], null, $mode);
+        $rows = $result['data']['refundTickets'] ?? null;
+        if (!empty($result['errors']) || !is_array($rows) || count($rows) > 1) {
+            throw new Waffo_Api_Exception('Cannot identify a unique refund ticket.');
+        }
+        if (!$rows) {
+            return null;
+        }
+        $ticket = $rows[0];
+        $requested = $ticket['versionData']['requestedAmount'] ?? [];
+        if (($ticket['subjectId'] ?? '') !== $payment || ($ticket['refundTicketMerchantExternalId'] ?? '') !== $reference
+            || ($requested['currency'] ?? '') !== $currency
+            || \WaffoPancake\Money\Waffo_Money::exact((string) ($requested['amount'] ?? ''), $currency) !== $amount) {
+            throw new Waffo_Api_Exception('Refund does not match the original payment.');
+        }
+        return $ticket['status'] ?? '';
+    }
+
+    public function create_refund_ticket(string $payment_id, string $amount, string $currency, string $reason, ?string $merchant_ref = null, ?string $mode = null): array
     {
         $payload = [
             'paymentId' => $payment_id,
@@ -160,7 +188,7 @@ class Waffo_Api_Client
             $payload['refundTicketMerchantExternalId'] = $merchant_ref;
         }
 
-        $response = $this->post('/v1/actions/refund-ticket/create-ticket', $payload);
+        $response = $this->post('/v1/actions/refund-ticket/create-ticket', $payload, $merchant_ref, $mode);
 
         $ticket = $response['data']['ticket'] ?? null;
         if (empty($ticket['id']) || empty($ticket['status'])) {

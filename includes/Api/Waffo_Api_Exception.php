@@ -6,7 +6,6 @@ class Waffo_Api_Exception extends \RuntimeException
     private int $status_code;
     private ?string $error_code;
 
-    // status_code默认值0代表网络层错误（如超时/连接失败），请求未真正到达Waffo服务端，因此没有HTTP状态码。
     public function __construct(string $message, int $status_code = 0, ?string $error_code = null)
     {
         parent::__construct($message);

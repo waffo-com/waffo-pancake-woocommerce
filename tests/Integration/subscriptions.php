@@ -39,13 +39,13 @@ add_filter('pre_http_request', static function ($pre, $args, $url) use (&$reques
                 'orderMerchantExternalId' => (string) $id, 'currentPeriodNumber' => $period_number,
                 'currentPeriodEnd' => $period_end, 'status' => $remote_status,
             ]]
-            : ['product' => ['id' => 'PROD_demo', 'storeId' => 'STO_demo', 'status' => 'active', 'billingPeriod' => 'monthly']],
+            : ['store'=>['id'=>'STO_demo'], 'product' => ['id' => 'PROD_demo', 'storeId' => 'STO_demo', 'status' => 'active', 'billingPeriod' => 'monthly']],
         '/v1/actions/checkout/create-session' => ['sessionId' => 'cs_' . wp_generate_uuid4(), 'checkoutUrl' => 'https://example.test/pay'],
         '/v1/actions/refund-ticket/create-ticket' => ['ticket' => ['id' => 'TKT_demo', 'status' => 'processing']],
         '/v1/actions/subscription-order/cancel-order' => ['status' => 'canceling', 'orderId' => 'ORD_demo'],
         default => throw new RuntimeException('Unexpected endpoint'),
     };
-    return ['response' => ['code' => 200], 'headers' => [], 'body' => wp_json_encode(['data' => $data])];
+    return ['response' => ['code' => 200], 'headers' => ['x-waffo-environment' => 'test'], 'body' => wp_json_encode(['data' => $data])];
 }, 10, 3);
 
 $gateway = new WaffoPancake\Gateway\WC_Gateway_Waffo_Pancake();

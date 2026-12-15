@@ -85,7 +85,7 @@ final class Access
         if (!$products || current_user_can('edit_post', $id)) {
             return true;
         }
-        foreach (Records::customer(get_current_user_id()) as $order) {
+        foreach (Records::customer(get_current_user_id(), $products) as $order) {
             if (in_array($order->get_meta(Records::PLAN)['product'], $products, true)
                 && Payments::access(Records::state($order), time())) {
                 return true;

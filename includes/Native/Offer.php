@@ -19,12 +19,14 @@ final class Offer
             return [];
         }
         $currency = get_woocommerce_currency();
+        $price = (string)$product->get_regular_price();
+        $trial = (string)$config['trial'];
         return [
             'product' => $product->get_id(),
             'period' => $config['period'],
-            'price' => Waffo_Money::from_order_total($product->get_regular_price(), $currency),
+            'price' => Waffo_Money::exact($price, $currency) ?? $price,
             'days' => (int) $config['days'],
-            'trial' => Waffo_Money::from_order_total((string) $config['trial'], $currency),
+            'trial' => Waffo_Money::exact($trial, $currency) ?? $trial,
             'currency' => $currency,
             'tax' => Settings::get('waffo_tax_category', 'digital_goods'),
             'group' => $config['group'],
@@ -43,8 +45,8 @@ final class Offer
     {
         return in_array($offer['period'], self::PERIODS, true)
             && is_numeric($offer['price']) && is_numeric($offer['trial'])
-            && Waffo_Money::from_order_total((string)$offer['price'], $offer['currency']) == $offer['price']
-            && Waffo_Money::from_order_total((string)$offer['trial'], $offer['currency']) == $offer['trial']
+            && Waffo_Money::exact((string)$offer['price'], $offer['currency']) !== null
+            && Waffo_Money::exact((string)$offer['trial'], $offer['currency']) !== null
             && $offer['price'] > 0 && $offer['days'] >= 0 && $offer['days'] <= 365
             && $offer['trial'] >= 0 && $offer['trial'] < $offer['price']
             && ($offer['days'] > 0 || $offer['trial'] == 0);
@@ -75,9 +77,7 @@ final class Offer
 
     public static function scope(): string
     {
-        return hash('sha256', implode('|', [
-            home_url('/'), Settings::get('merchant_id'), Settings::store_id(), Settings::environment(),
-        ]));
+        return Site_Binding::scope();
     }
 
     public static function label(array $offer): string

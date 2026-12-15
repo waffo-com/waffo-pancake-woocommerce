@@ -55,7 +55,7 @@ final class Payments
         $total = $snapshot['total'] ?? null;
         $discount = $snapshot['discountAmount'] ?? 0;
         foreach ([$list,$total,$discount,$amount] as $value) {
-            if (!is_numeric($value) || $value < 0 || Money::from_order_total((string)$value, $currency) != $value) {
+            if (!is_numeric($value) || $value < 0 || Money::exact((string)$value, $currency) === null) {
                 return false;
             }
         }

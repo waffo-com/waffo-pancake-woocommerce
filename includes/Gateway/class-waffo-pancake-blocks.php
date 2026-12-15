@@ -24,8 +24,15 @@ class Waffo_Pancake_Blocks extends AbstractPaymentMethodType
         woocommerce_store_api_register_endpoint_data([
             'endpoint'        => 'cart',
             'namespace'       => 'waffo_pancake',
-            'data_callback'   => static fn () => ['message' => Checkout_Product::cart_message()] + Storefront::cart_terms(),
+            'data_callback'   => static function () {
+                $message = Checkout_Product::cart_message();
+                return [
+                    'message' => $message,
+                    'blocked' => $message !== '' && Checkout_Product::native_cart(),
+                ] + ($message === '' ? Storefront::cart_terms() : []);
+            },
             'schema_callback' => static fn () => [
+                'blocked' => ['type' => 'boolean', 'readonly' => true, 'context' => ['view']],
                 'terms' => ['type' => 'string', 'readonly' => true, 'context' => ['view']],
                 'trialLabel' => ['type' => 'string', 'readonly' => true, 'context' => ['view']],
                 'message' => ['type' => 'string', 'readonly' => true, 'context' => ['view']],
@@ -62,7 +69,7 @@ class Waffo_Pancake_Blocks extends AbstractPaymentMethodType
     {
         return [
             'title'       => $this->settings['title'] ?? 'Waffo Pancake',
-            'description' => $this->settings['description'] ?? 'Pay securely via Waffo Pancake.',
+            'description' => $this->settings['description'] ?? __('Pay securely via Waffo Pancake.', 'waffo-pancake-for-woocommerce'),
             'supports'    => array_merge(['products'], Subscription_Checkout::features()),
         ];
     }

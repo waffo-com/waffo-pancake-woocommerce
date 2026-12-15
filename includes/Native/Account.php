@@ -174,7 +174,7 @@ final class Account
             } elseif ($op === 'refresh' && $admin) {
                 Subscriptions::refresh($id);
             } elseif (!$admin && $op === 'change') {
-                $result = self::change($order, $target);
+                $result = Checkout::change($order, $target);
                 self::redirect_to_checkout($result['redirect']);
             } elseif (!$admin && $op === 'resume' && Checkout::ready() && $order->get_meta('_waffo_resume') && Records::ongoing($order)) {
                 // A hosted link is single-use once Pancake has created a subscription order.
@@ -201,35 +201,5 @@ final class Account
         add_filter('allowed_redirect_hosts', static fn($hosts) => array_merge($hosts, [Native_Client::CHECKOUT_HOST]));
         wp_safe_redirect($url, 303);
         exit;
-    }
-
-    public static function change(\WC_Order $source, int $target): array
-    {
-        $product = wc_get_product($target);
-        $plan = Offer::read($product);
-        $old = $source->get_meta(Records::PLAN);
-        if (!Records::owns($source) || !$source->get_customer_id() || $source->get_customer_id() !== get_current_user_id()
-            || !Offer::eligible($product,$plan) || !Offer::switchable($old, $plan)) {
-            throw new \RuntimeException('This product is not part of the current plan group.');
-        }
-        Subscriptions::refresh($source->get_id());
-        $order = wc_create_order(['customer_id'=>$source->get_customer_id(), 'created_via'=>'waffo_change']);
-        if (is_wp_error($order)) {
-            throw new \RuntimeException('Cannot create plan change.');
-        }
-        $order->set_address($source->get_address('billing'), 'billing');
-        $order->set_currency($source->get_currency());
-        $order->set_payment_method(Settings::GATEWAY_ID);
-        $order->add_product($product,1);
-        $order->calculate_totals();
-        $order->save();
-        try {
-            return Checkout::start($order, wc_get_order($source->get_id()));
-        } catch (\Throwable $e) {
-            if (!$order->get_meta(Records::PLAN)) {
-                $order->update_status('cancelled','Plan change could not be started.');
-            }
-            throw $e;
-        }
     }
 }

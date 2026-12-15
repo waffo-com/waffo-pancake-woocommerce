@@ -242,7 +242,8 @@ class Waffo_Api_Client_Test extends TestCase
                 'https://api.test.waffo.ai/v1/actions/refund-ticket/create-ticket',
                 \Mockery::on(function ($args) {
                     $decoded = json_decode($args['body'], true);
-                    return $decoded['refundTicketMerchantExternalId'] === 'wc_42_abc';
+                    return $decoded['refundTicketMerchantExternalId'] === 'wc_42_abc'
+                        && $args['headers']['X-Idempotency-Key'] === 'wc_42_abc';
                 })
             )
             ->andReturn(['response' => ['code' => 200], 'body' => '{"data":{"ticket":{"id":"TKT_1","status":"processing"}}}']);
@@ -394,8 +395,9 @@ class Waffo_Api_Client_Test extends TestCase
     public function test_checkout_rejects_wrong_product(array $data, ?string $period): void
     {
         $this->respond(['data' => ['product' => $data]]);
+        \WP_Mock::userFunction('wp_remote_retrieve_header')->andReturn('test');
         $this->expectException(Waffo_Api_Exception::class);
-        $this->make_client()->verify_product('PROD_1', 'STO_1', $period);
+        $this->make_client()->verify_product('PROD_1', 'STO_1', $period, 'test');
     }
 
     public static function mismatches(): array

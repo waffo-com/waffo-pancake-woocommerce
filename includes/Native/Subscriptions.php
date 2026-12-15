@@ -28,16 +28,22 @@ final class Subscriptions
 
     public static function batch(): void
     {
+        if (Site_Binding::moved() || !Offer::environment_matches()) {
+            return;
+        }
         $before = (int) get_option('waffo_native_cursor', 0);
         $ids = Records::find([Records::SCOPE=>Offer::scope(),Records::OPEN=>'yes'], 10, $before);
         foreach ($ids as $id) {
             try {
                 self::refresh((int)$id);
             } catch (\Throwable $e) {
+                Subscription_Checks::at((int)$id, time() + MINUTE_IN_SECONDS);
                 Settings::log('warning', 'Pancake subscription needs reconciliation: #' . $id);
             }
         }
-        update_option('waffo_native_cursor', count($ids) === 10 ? (int)end($ids) : 0, false);
+        $cursor = count($ids) === 10 ? (int)end($ids) : 0;
+        update_option('waffo_native_cursor', $cursor, false);
+        Subscription_Checks::continue_sweep($cursor);
     }
 
     public static function refresh(int $id, array $event = []): void
@@ -91,9 +97,8 @@ final class Subscriptions
                 $state = Records::state($order);
                 if (!in_array($state['status'] ?? '', self::TERMINAL, true)) {
                     $state['status'] = $status;
-                    $order->update_meta_data(Records::STATE, $state);
                     $order->delete_meta_data('_waffo_resume');
-                    $order->save_meta_data();
+                    Membership::save($order, $state);
                 }
                 $order->add_order_note('Pancake confirmed cancellation. Check the buyer and payment history before reconciling this order.');
             }
@@ -209,9 +214,8 @@ final class Subscriptions
             if (!empty($charges[$state['paid'] ?? 0]['refunded'])) {
                 $state['refunded'] = true;
             }
-            $order->update_meta_data(Records::STATE, $state);
             $order->delete_meta_data('_waffo_resume');
-            $order->save_meta_data();
+            Membership::save($order, $state);
             throw $error;
         }
         $next = [
@@ -227,15 +231,14 @@ final class Subscriptions
         if ($row['status'] !== 'pending' || ($plan['origin'] && !empty($row['payments']))) {
             $order->delete_meta_data('_waffo_resume');
         }
-        if ($state !== $next) {
-            $order->update_meta_data(Records::STATE, $next);
-            $order->add_order_note(sprintf('Pancake %s · %s · #%d', $row['id'], $row['status'], $period));
-        }
         if (!$pending && $terminal) {
             $order->delete_meta_data(Records::OPEN);
-            Guards::finish_erasure($order, $orders);
         }
-        $order->save_meta_data();
+        Membership::save($order, $next);
+        if (!$pending && $terminal) {
+            Guards::finish_erasure($order, $orders);
+            $order->save_meta_data();
+        }
         if ($plan['previous'] && ($state['status'] ?? '') !== $next['status']) {
             self::refresh($plan['previous']);
         }

@@ -24,8 +24,8 @@
 		ariaLabel: title,
 		content: createElement( Content ),
 		edit: createElement( 'div', null, description ),
-		canMakePayment: function () {
-			return true;
+		canMakePayment: function ( { cart } ) {
+			return ! cart?.extensions?.waffo_pancake?.blocked;
 		},
 		supports: { features: settings.supports || [ 'products' ] },
 	} );

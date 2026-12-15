@@ -30,12 +30,12 @@ add_filter('pre_http_request', static function ($pre, $args, $url) use (&$reques
     $request = json_decode($args['body'], true);
     $requests[$path][] = $request;
     $data = match ($path) {
-        '/v1/graphql' => ['product' => ['id' => 'PROD_demo', 'storeId' => 'STO_demo', 'status' => 'active']],
+        '/v1/graphql' => ['store'=>['id'=>'STO_demo'], 'product' => ['id' => 'PROD_demo', 'storeId' => 'STO_demo', 'status' => 'active']],
         '/v1/actions/checkout/create-session' => ['sessionId' => 'cs_' . wp_generate_uuid4(), 'checkoutUrl' => 'https://example.test/pay'],
         '/v1/actions/refund-ticket/create-ticket' => ['ticket' => ['id' => 'TKT_demo', 'status' => 'processing']],
         default => throw new RuntimeException('Unexpected endpoint'),
     };
-    return ['response' => ['code' => 200], 'headers' => [], 'body' => wp_json_encode(['data' => $data])];
+    return ['response' => ['code' => 200], 'headers' => ['x-waffo-environment' => 'test'], 'body' => wp_json_encode(['data' => $data])];
 }, 10, 3);
 $gateway = new WC_Gateway_Waffo_Pancake();
 $check(!$gateway->supports('subscriptions'), 'Subscription sign-up requires opt-in');
@@ -209,3 +209,90 @@ foreach (['9.95', '4.00'] as $amount) {
         && $grant->get_access_expires()->getTimestamp() === $expiry, 'No reset to download usage or expiry');
 }
 wp_delete_file($file);
+
+$ship = $make_product('PROD_demo');
+$ship->set_virtual(false);
+$ship->save();
+$count = count($requests[$path]);
+$check($gateway->process_payment($create([$ship]))['result'] === 'failure', 'Free shipping still requires physical fulfillment');
+$id = $create([$a]);
+$order = wc_get_order($id);
+$line = new WC_Order_Item_Shipping();
+$line->set_method_title('Shipping');
+$line->set_total('4.00');
+$order->add_item($line);
+$order->calculate_totals(false);
+$order->save();
+$check($gateway->process_payment($id)['result'] === 'failure', 'Order-pay rejects existing shipping charges');
+$id = $create([$a]);
+$order = wc_get_order($id);
+$order->set_currency('JPY');
+$order->set_total('1999.60');
+$order->save();
+$check($gateway->process_payment($id)['result'] === 'failure', 'Fractional yen never reach checkout');
+$check(\WaffoPancake\Order\Payment_Confirmation::mismatch($order, ['currency'=>'JPY','chargedAmount'=>'2000'] + $payment($id)) !== null,
+    'Rounded charge cannot fulfill an imprecise order');
+foreach (['prod',''] as $mode) {
+    $wrongMode = static function ($response) use ($mode) {
+        $response['headers']['x-waffo-environment'] = $mode;
+        return $response;
+    };
+    add_filter('pre_http_request', $wrongMode, 20);
+    $check($gateway->process_payment($create([$a]))['result'] === 'failure', 'Mismatched or missing checkout environment blocked');
+    remove_filter('pre_http_request', $wrongMode, 20);
+}
+$check(count($requests[$path]) === $count, 'Invalid orders make no session requests');
+wc_clear_notices();
+
+$remoteStatus = 'processing';
+$lostRef = null;
+$recover = static function ($response, $args, $url) use (&$remoteStatus, &$lostRef) {
+    $request = json_decode($args['body'], true);
+    if (str_ends_with($url, 'refund-ticket/create-ticket')) {
+        $lostRef = $request['refundTicketMerchantExternalId'];
+        if ($lostRef !== $args['headers']['X-Idempotency-Key']) {
+            throw new RuntimeException('Refund is missing its original idempotency key');
+        }
+        return new WP_Error('timeout', 'Lost refund response');
+    }
+    if (str_contains($request['query'] ?? '', 'query RefundStatus')) {
+        $vars = $request['variables'];
+        $response['body'] = wp_json_encode(['data'=>['refundTickets'=>[[
+            'status'=>$remoteStatus, 'subjectId'=>$vars['payment'], 'refundTicketMerchantExternalId'=>$vars['reference'],
+            'versionData'=>['requestedAmount'=>['amount'=>'1.00','currency'=>'USD']],
+        ]]]]);
+    }
+    return $response;
+};
+add_filter('pre_http_request', $recover, 20, 3);
+foreach (['succeeded','failed'] as $end) {
+    $id = $create([$a]);
+    $gateway->process_payment($id);
+    $sync->mark_paid((string)$id, $payment($id), 'webhook');
+    $before = count($requests['/v1/actions/refund-ticket/create-ticket']);
+    $check(is_wp_error($gateway->process_refund($id, '1.005')), 'Sub-cent refund rejected before submission');
+    $args = ['order_id'=>$id,'amount'=>'1.00','refund_payment'=>true];
+    $refund = wc_create_refund($args);
+    $check(!is_wp_error($refund) && $refund->get_meta(Waffo_Order_Sync::META_REFUND_REF) === $lostRef
+        && as_has_scheduled_action('waffo_pancake_check_refund', [$id,0], 'waffo-pancake'), 'Uncertain refund retains the original reference and check');
+    as_unschedule_all_actions('waffo_pancake_check_refund', [$id,0], 'waffo-pancake');
+    delete_option('waffo_refund_checks_enabled');
+    \WaffoPancake\Order\Refund_Requests::resume();
+    $check(as_has_scheduled_action('waffo_pancake_check_refund', [$id,0], 'waffo-pancake'),
+        'Upgrade restores outstanding refund checks');
+    $remoteStatus = 'processing';
+    do_action('waffo_pancake_check_refund', $id, 0);
+    $check(as_has_scheduled_action('waffo_pancake_check_refund', [$id,1], 'waffo-pancake')
+        && is_wp_error(wc_create_refund($args)), 'Retry checks status and blocks overlapping submissions');
+    $remoteStatus = $end;
+    if ($end === 'succeeded') {
+        do_action('waffo_pancake_check_refund', $id, 1);
+        $check(wc_get_order($refund->get_id())->get_meta('_waffo_refund_state') === 'confirmed', 'Missing success webhook recovered');
+    } else {
+        do_action('woocommerce_order_action_waffo_check_refund', wc_get_order($id));
+        $check(!wc_get_order($id)->get_refunds(), 'Manual check restores failed refund');
+    }
+    do_action('waffo_pancake_check_refund', $id, 1);
+    $check(count($requests['/v1/actions/refund-ticket/create-ticket']) === $before + 1, 'No duplicate refund request');
+}
+remove_filter('pre_http_request', $recover, 20);

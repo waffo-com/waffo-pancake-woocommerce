@@ -15,9 +15,30 @@ final class Checkout_Product
 
     public static function from_order(\WC_Order $order): self|\WP_Error
     {
+        if ($order->get_items('shipping') || $order->get_shipping_total() != 0) {
+            return self::shipping_error();
+        }
         $items = $order->get_items();
         $item = count($items) === 1 ? reset($items) : null;
         return self::resolve(count($items), $item?->get_product(), (int) $item?->get_quantity());
+    }
+
+    public static function native_cart(): bool
+    {
+        foreach (WC()->cart ? WC()->cart->get_cart() : [] as $item) {
+            if (Offer::read($item['data'])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static function shipping_error(): \WP_Error
+    {
+        return new \WP_Error('waffo_shipping', __(
+            'Waffo Pancake only accepts digital products without shipping. Choose another payment method.',
+            'waffo-pancake-for-woocommerce'
+        ));
     }
 
     public static function cart_message(): string
@@ -27,6 +48,14 @@ final class Checkout_Product
             return '';
         }
 
+        if (self::native_cart()) {
+            if (count($items) !== 1) {
+                return __('Check out the subscription separately. Remove the other products from your cart first.', 'waffo-pancake-for-woocommerce');
+            }
+            if (WC()->cart->get_applied_coupons()) {
+                return __('Remove WooCommerce coupons. Use a Pancake code on the hosted checkout.', 'waffo-pancake-for-woocommerce');
+            }
+        }
         $item = reset($items);
         $result = self::resolve(count($items), $item['data'], (int) $item['quantity']);
         if ($result instanceof \WP_Error) {
@@ -54,6 +83,9 @@ final class Checkout_Product
             ));
         }
 
+        if ($product->needs_shipping()) {
+            return self::shipping_error();
+        }
         $offer = Offer::read($product);
         if ($offer) {
             if (!is_user_logged_in()) {

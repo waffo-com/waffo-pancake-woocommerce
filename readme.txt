@@ -4,7 +4,7 @@ Tags: payments, checkout, merchant of record, digital products, payment gateway
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.1.9
+Stable tag: 0.1.10
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -28,9 +28,9 @@ Waffo Pancake acts as the Merchant of Record and handles payment processing and 
 
 **Current limitations**
 
-* Check out one simple product at a time. Use separate orders for different products. Variable products are unsupported.
+* Check out one virtual simple product at a time. Physical fulfillment and shipping are unsupported. Use separate orders for different products. Variable products are unsupported.
 * Built-in subscriptions require a signed-in buyer and one unit of a virtual simple product. Use the regular price. Downloads, shipping, fees, sale prices and WooCommerce coupons are unsupported.
-* For the WooCommerce Subscriptions extension, use one simple subscription with equal initial and recurring totals. This integration excludes trials, coupons, sign-up fees, fixed end dates, synchronized billing and plan changes.
+* For the WooCommerce Subscriptions extension, use one virtual simple subscription with equal initial and recurring totals. This integration excludes trials, coupons, sign-up fees, fixed end dates, synchronized billing and plan changes.
 * Prices are assumed to include tax (WooCommerce setting "Prices entered with tax" = Yes).
 
 A Waffo Pancake merchant account is required. Sign up at [pancake.waffo.ai](https://pancake.waffo.ai).
@@ -133,6 +133,12 @@ Make sure the webhook is registered in the Waffo Dashboard with the correct URL 
 
 == Changelog ==
 
+= 0.1.10 =
+* Block mismatched API environments, shipping and totals that cannot be charged exactly in the order currency.
+* Keep uncertain refund requests linked to their original reference. Check pending refunds in the background or from Order actions.
+* Restore built-in subscriptions after a verified site move. Prioritize renewal checks and publish access changes for extensions.
+* Reduce membership lookups and clarify unsupported carts and translated gateway settings.
+
 = 0.1.9 =
 
 * Show eligible buyers the trial amount due today and the regular price after the trial in classic and block checkout.
@@ -185,6 +191,9 @@ Make sure the webhook is registered in the Waffo Dashboard with the correct URL 
 * First beta release: one-time payments through Waffo hosted checkout, signed webhooks, background reconciliation and refund requests.
 
 == Upgrade Notice ==
+
+= 0.1.10 =
+Use virtual products without shipping. Check your API key environment. On a permanent move, verify the new callback and confirm the move in WordPress.
 
 = 0.1.9 =
 Clarifies trial prices and protects paid subscriptions when buyers return to an unfinished checkout. No settings changes are required.

@@ -46,6 +46,16 @@ class Waffo_Money_Test extends TestCase
         $this->assertSame('-29.00', Waffo_Money::to_display_string(-2900, 'USD'));
     }
 
+    public function test_exact_currency_values(): void
+    {
+        self::assertNull(Waffo_Money::exact('1999.60', 'JPY'));
+        self::assertNull(Waffo_Money::exact('29.005', 'USD'));
+        self::assertNull(Waffo_Money::exact('1e3', 'USD'));
+        self::assertSame('2000', Waffo_Money::exact('2000.00', 'JPY'));
+        self::assertSame('3.01', Waffo_Money::exact('003.0100', 'USD'));
+        self::assertSame('0.00', Waffo_Money::exact('0', 'USD'));
+    }
+
     public function test_from_order_total_standard_two_decimal_amount(): void
     {
         $this->assertSame('29.00', Waffo_Money::from_order_total('29.00', 'USD'));

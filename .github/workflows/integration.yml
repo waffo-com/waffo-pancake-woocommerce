@@ -8,6 +8,18 @@ permissions:
 
 jobs:
   woocommerce:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - php: '8.3'
+            wp: '7.2'
+            woo: '11.3.2'
+            suite: full
+          - php: '8.1'
+            wp: '6.5'
+            woo: '8.0.0'
+            suite: minimum
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -27,7 +39,7 @@ jobs:
           persist-credentials: false
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
-          php-version: '8.3'
+          php-version: ${{ matrix.php }}
           tools: composer:2.10.3, wp-cli
           extensions: mysqli
           coverage: none
@@ -35,7 +47,7 @@ jobs:
         run: |
           site="$RUNNER_TEMP/wordpress"
           plugin="$site/wp-content/plugins/waffo-pancake-for-woocommerce"
-          wp core download --path="$site" --version=7.2
+          wp core download --path="$site" --version=${{ matrix.wp }}
           mkdir -p "$plugin"
           git archive HEAD LICENSE README.md readme.txt composer.json composer.lock \
             assets includes waffo-pancake-woocommerce.php | tar -xf - -C "$plugin"
@@ -45,7 +57,7 @@ jobs:
           wp config set DISABLE_WP_CRON true --raw
           wp core install --url=https://example.test --title=Integration --admin_user=testadmin \
             --admin_password="$(openssl rand -hex 24)" --admin_email=admin@example.test --skip-email
-          wp plugin install woocommerce --version=11.3.2
+          wp plugin install woocommerce --version=${{ matrix.woo }}
           # WooCommerce reads the empty attribute list before its first activation creates the table.
           wp eval 'set_transient("wc_attribute_taxonomies", [], 60);'
           wp plugin activate woocommerce
@@ -58,12 +70,19 @@ jobs:
           wp eval 'if (!defined("WAFFO_PANCAKE_WC_VERSION")) { WP_CLI::error("Gateway did not load."); }'
           mkdir -p wp-content/mu-plugins
           echo "<?php add_filter('pre_wp_mail', '__return_true');" > wp-content/mu-plugins/no-mail.php
+      - name: Check minimum-version gateway and scheduler
+        if: matrix.suite == 'minimum'
+        run: |
+          wp eval 'if (!isset(WC()->payment_gateways()->payment_gateways()["waffo_pancake"]) || !function_exists("as_schedule_single_action")) { WP_CLI::error("Gateway or scheduled jobs missing."); }' --path="$RUNNER_TEMP/wordpress"
+          wp eval-file "$GITHUB_WORKSPACE/tests/Integration/checkout.php" --path="$RUNNER_TEMP/wordpress"
       - name: Test checkout, webhook setup and delivery, refunds and reconciliation
+        if: matrix.suite == 'full'
         run: |
           for suite in reconciliation checkout webhook-authorization webhook-setup native; do
             wp eval-file "$GITHUB_WORKSPACE/tests/Integration/$suite.php" --path="$RUNNER_TEMP/wordpress"
           done
       - name: Test subscriptions using public Core and simulated gateway eligibility
+        if: matrix.suite == 'full'
         env:
           TEST_WCS: 'yes'
         run: |

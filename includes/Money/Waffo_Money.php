@@ -11,6 +11,21 @@ class Waffo_Money
         return in_array(strtoupper($currency), self::ZERO_DECIMAL_CURRENCIES, true) ? 1 : 100;
     }
 
+    /** Accept trailing zeros, never silently round an order, charge or refund. */
+    public static function exact(string $amount, string $currency): ?string
+    {
+        if (!preg_match('/^([0-9]+)(?:\\.([0-9]+))?$/D', $amount, $parts)) {
+            return null;
+        }
+        $scale = self::minor_unit_divisor($currency) === 1 ? 0 : 2;
+        $fraction = rtrim($parts[2] ?? '', '0');
+        if (strlen($fraction) > $scale) {
+            return null;
+        }
+        $whole = ltrim($parts[1], '0') ?: '0';
+        return $whole . ($scale ? '.' . str_pad($fraction, $scale, '0') : '');
+    }
+
     public static function to_display_string(int $minor_amount, string $currency): string
     {
         $divisor = self::minor_unit_divisor($currency);

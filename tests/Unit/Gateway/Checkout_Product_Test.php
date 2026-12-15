@@ -21,6 +21,7 @@ final class Checkout_Product_Test extends TestCase
     {
         return new class ($type, $id) {
             public function __construct(private string $type, private string $id) {}
+            public function needs_shipping(): bool { return false; }
             public function is_type($type): bool { return in_array($this->type, (array) $type, true); }
             public function get_meta(string $key): string { return $key === '_waffo_product_id' ? $this->id : ''; }
         };

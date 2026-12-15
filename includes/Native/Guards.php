@@ -10,6 +10,7 @@ final class Guards
     {
         add_filter('woocommerce_available_payment_gateways', [self::class,'gateways'], 100);
         add_filter('woocommerce_coupon_is_valid_for_product', [self::class,'coupon'], 10, 2);
+        add_action('woocommerce_store_api_cart_errors', [self::class, 'cart_errors']);
         add_action('woocommerce_check_cart_items', [self::class,'validate']);
         add_action('woocommerce_after_checkout_validation', [self::class,'classic'], 10, 2);
         add_action('woocommerce_store_api_checkout_update_order_from_request', [self::class,'blocks'], 10, 2);
@@ -133,38 +134,29 @@ final class Guards
         return $valid && !Offer::read($product);
     }
 
-    private static function in_cart(): bool
-    {
-        if (!WC()->cart) {
-            return false;
-        }
-        foreach (WC()->cart->get_cart() as $item) {
-            if (Offer::read($item['data'])) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     public static function gateways(array $gateways): array
     {
         $pay = absint(get_query_var('order-pay'));
         $order = $pay ? wc_get_order($pay) : null;
-        if (($order && self::contains($order)) || (!$order && self::in_cart())) {
+        if (($order && self::contains($order)) || (!$order && Checkout_Product::native_cart())) {
             return array_intersect_key($gateways,[Settings::GATEWAY_ID=>true]);
         }
         return $gateways;
     }
 
+    public static function cart_errors(\WP_Error $errors): void
+    {
+        if (Checkout_Product::native_cart() && ($message = Checkout_Product::cart_message()) !== '') {
+            $errors->add('waffo_subscription', $message);
+        }
+    }
+
     public static function validate(): void
     {
-        if (!self::in_cart()) {
+        if (!Checkout_Product::native_cart()) {
             return;
         }
         $error = Checkout_Product::cart_message();
-        if (WC()->cart->get_applied_coupons()) {
-            $error = __('Remove WooCommerce coupons. Use a Pancake code on the hosted checkout.', 'waffo-pancake-for-woocommerce');
-        }
         if ($error && !wc_has_notice($error, 'error')) {
             wc_add_notice($error, 'error');
         }
@@ -190,7 +182,7 @@ final class Guards
 
     public static function classic(array $data, $errors): void
     {
-        if (self::in_cart() && (($data['payment_method'] ?? '') !== Settings::GATEWAY_ID || !is_user_logged_in()
+        if (Checkout_Product::native_cart() && (($data['payment_method'] ?? '') !== Settings::GATEWAY_ID || !is_user_logged_in()
             || WC()->cart->get_total('edit') <= 0)) {
             $errors->add('waffo_checkout',self::message());
         }

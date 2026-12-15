@@ -157,8 +157,9 @@ final class Subscription_Sync
         }
         $currency = $subscription->get_currency();
         $amount = $data['chargedAmount'] ?? $data['amount'] ?? '';
-        if (($data['currency'] ?? '') !== $currency || !is_numeric($amount)
-            || Waffo_Money::from_order_total($amount, $currency) !== Waffo_Money::from_order_total($subscription->get_total(), $currency)) {
+        $expected = Waffo_Money::exact((string)$subscription->get_total(), $currency);
+        if (($data['currency'] ?? '') !== $currency || !is_numeric($amount) || $expected === null
+            || Waffo_Money::exact((string)$amount, $currency) !== $expected) {
             throw new \RuntimeException('Subscription payment currency or total mismatch.');
         }
         $order = self::payment_order($parent, $subscription, $period);

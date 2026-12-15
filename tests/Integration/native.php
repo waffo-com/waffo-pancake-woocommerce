@@ -13,6 +13,8 @@ use WaffoPancake\Native\Product_Editor;
 use WaffoPancake\Native\Records;
 use WaffoPancake\Native\Subscriptions;
 use WaffoPancake\Native\Storefront;
+use WaffoPancake\Native\Site_Binding;
+use WaffoPancake\Native\Subscription_Checks;
 use WaffoPancake\Order\Waffo_Order_Sync;
 use WaffoPancake\Waffo_Settings as S;
 use WaffoPancake\Webhook\Webhook_Setup as H;
@@ -132,6 +134,12 @@ $make = static function () use ($product,$user) {
     $order->save();
     return $order;
 };
+$accessEvents = [];
+foreach (['granted','revoked'] as $transition) {
+    add_action('waffo_pancake_access_' . $transition, static function ($userId, $productId, $orderId, $end) use (&$accessEvents, $transition) {
+        $accessEvents[] = [$transition, $userId, $productId, $orderId, $end];
+    }, 10, 4);
+}
 $order = $make();
 $id = $order->get_id();
 $gateway = new WC_Gateway_Waffo_Pancake();
@@ -150,6 +158,18 @@ $check($payload['withTrial'] && $payload['allowPromotionCodes'] && $payload['pri
 $check($gateway->process_payment($make()->get_id())['result']==='failure','Parallel signup blocked');
 $check(str_contains(Checkout_Product::cart_message(), 'My Account') && Storefront::cart_terms()['trialLabel'] === '',
     'A pending signup blocks the cart with instructions before another order is created');
+$extra = new WC_Product_Simple();
+$extra->set_name('Additional purchase');
+$extra->set_regular_price('1');
+$extra->set_virtual(true);
+$extra->save();
+WC()->cart->add_to_cart($extra->get_id());
+$cartErrors = new WP_Error();
+Guards::cart_errors($cartErrors);
+$check(str_contains(Checkout_Product::cart_message(), 'separately')
+    && !str_contains(Checkout_Product::cart_message(), 'another payment method')
+    && $cartErrors->has_errors() && count(Guards::gateways([S::GATEWAY_ID=>$gateway,'cod'=>new stdClass()])) === 1,
+    'Mixed cart provides the same actionable explanation to both checkouts');
 WC()->cart->empty_cart();
 $check(Storefront::total('REGULAR') === 'REGULAR', 'An empty cart retains Woo totals');
 $request = new WP_REST_Request('POST','/wc/store/v1/checkout');
@@ -206,6 +226,47 @@ if ($mode === 'prod') {
     $check(has_action('delete_user',[Guards::class,'customer']) < has_action('delete_user','wc_delete_user_data'),
         'Open subscriptions are checked before Woo removes customer details');
 }
+$initialEnd = Records::state(wc_get_order($id))['end'];
+$check($accessEvents === [['granted',$user,$product->get_id(),$id,$initialEnd]]
+    && as_has_scheduled_action(Subscription_Checks::CHECK, [$id, $initialEnd, 0], 'waffo-pancake'),
+    'First verified charge grants once and schedules a deadline check');
+global $wpdb;
+Records::invalidate($user);
+$queries = $wpdb->num_queries;
+for ($i=0; $i<5; $i++) {
+    $canRead = Access::allowed($page);
+}
+$check($canRead && $wpdb->num_queries - $queries < 5, 'Repeat page checks reuse candidate IDs in the current request');
+$beforeMove = Offer::scope();
+$alias = static fn()=>'https://www.example.test';
+$callback = static fn($url,$route)=>'https://www.example.test/wp-json/'.ltrim($route,'/');
+add_filter('pre_option_home',$alias,50);
+add_filter('rest_url',$callback,50,2);
+$check(Site_Binding::moved() && !Checkout::ready() && !Access::allowed($page)
+    && !Records::eligibility($offer,$user)['available'] && !Records::eligibility($offer,$user)['trial'],
+    'A clone cannot enroll an existing buyer or issue a second trial');
+wp_set_current_user(1);
+$refusedMove = false;
+try {
+    Site_Binding::restore();
+} catch (RuntimeException $e) {
+    $refusedMove = true;
+}
+$check($refusedMove, 'Moved store must first verify the new callback');
+H::saved();
+H::run();
+Site_Binding::restore();
+wp_set_current_user($user);
+$check(Checkout::ready() && Access::allowed($page) && count(Records::customer($user))===1
+    && $beforeMove===Offer::scope() && !Records::eligibility($offer,$user)['available'],
+    'Verified move preserves access, order scope and signup history');
+remove_filter('pre_option_home',$alias,50);
+remove_filter('rest_url',$callback,50);
+wp_set_current_user(1);
+H::saved();
+H::run();
+Site_Binding::restore();
+wp_set_current_user($user);
 $other = wc_create_new_customer('other-'.wp_generate_password(9,false).'@example.com','',wp_generate_password());
 wp_set_current_user($other);
 $query = new WP_Query(['post_type'=>'page','page_id'=>$page]);
@@ -301,6 +362,8 @@ $check(Access::allowed($page),'An earlier refund cannot revoke the paid renewal'
 $apiOrder['payments'][1]['isFullyRefunded']=true;
 Subscriptions::refresh($id);
 $check(!Access::allowed($page),'Refunded latest period ends access');
+Subscriptions::refresh($id);
+$check(array_column($accessEvents,0)===['granted','revoked'], 'Renewal and repeated refund deliveries do not duplicate membership transitions');
 $apiOrder['status']='canceled';
 Subscriptions::refresh($id);
 $check(!Records::ongoing(wc_get_order($id)),'Terminated plan removed from scheduled reconciliation');
@@ -366,7 +429,7 @@ $target->set_regular_price('20');
 $target->set_status('publish');
 $target->update_meta_data(Offer::KEY,$product->get_meta(Offer::KEY));
 $target->save();
-$switch = Account::change($source,$target->get_id());
+$switch = Checkout::change($source,$target->get_id());
 $change = $posts['/v1/actions/checkout/create-session'][3];
 $check($switch['result']==='success' && $change['originOrderId']==='ORD_return' && !$change['withTrial']
     && $change['changeTiming']==='next_period' && $change['productId']==='PROD_next'
@@ -409,6 +472,8 @@ Subscriptions::batch();
 for ($i=0; $i<10; $i++) {
     $createOpen();
 }
+$check(as_has_scheduled_action('waffo_pancake_continue_sweep', [(int)get_option('waffo_native_cursor')], 'waffo-pancake'),
+    'Full batch queues the next page before the next cron sweep');
 $pageIds = Records::find([Records::SCOPE=>Offer::scope(),Records::OPEN=>'yes'],10,(int)get_option('waffo_native_cursor'));
 $check(in_array($oldest,$pageIds) && !in_array($boundary,$pageIds),'Incoming orders cannot starve older subscriptions during reconciliation');
 $taxOrder=$make();

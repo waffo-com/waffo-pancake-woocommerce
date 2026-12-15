@@ -30,14 +30,14 @@ Each verified payment is recorded once in WooCommerce. The original order links 
 
 **Before disabling the plugin**, stop remote billing separately and protect any private pages another way. To pause only new sales, turn off **Built-in subscriptions** and leave the plugin active.
 
-## Supported in 0.1.9
+## Supported in 0.1.10
 
-- One simple product per order. One-time purchases can include multiple units.
+- One virtual simple product per order. Shipping and physical goods are unsupported. One-time purchases can include multiple units.
 - [Built-in subscriptions](#built-in-subscriptions) for one unit of a virtual simple product, with optional trials, Pancake discount codes, plan changes and member pages.
 - Classic and block checkout and High-Performance Order Storage (HPOS).
 - Refund requests from the WooCommerce order screen.
 
-For one-time purchases, link each simple product to an active one-time product in the configured Waffo store. Apply discounts in WooCommerce before continuing to the hosted checkout. Variable products are unsupported.
+For one-time purchases, link each virtual simple product to an active one-time product in the configured Waffo store. Apply discounts in WooCommerce before continuing to the hosted checkout. Variable products are unsupported.
 
 Stores already using WooCommerce Subscriptions can keep using the [fixed-price integration](#subscription-testing) (beta). That integration requires the separate extension and subscription webhooks.
 
@@ -46,7 +46,17 @@ Stores already using WooCommerce Subscriptions can keep using the [fixed-price i
 > A failed line-item refund restores the remaining downloads and original expiry. A full refund of the latest subscription payment only ends pending-cancel access after confirmation.
 > Wait for the previous refund to finish and check the final result in the Waffo Dashboard.
 
-## Upgrading to 0.1.9
+## Upgrading to 0.1.10
+
+Use virtual products and check that your API key and plugin environment match. The checkout total and refund amount must be exactly representable in the currency, including whole yen for JPY. Check tax and discount rounding before enabling the gateway.
+
+If a refund request times out, keep the original WooCommerce refund. Use **Order actions → Check Pancake refund** to look up the same request. Action Scheduler retries pending checks. If the ticket cannot be found, verify its reference in Pancake before taking further action. Do not submit the refund again while its outcome is unknown.
+
+**Moving a live store** — stop the previous site and its scheduled jobs. Review the old URL under Pancake webhooks and disable it. On the new site save gateway settings and verify the new HTTPS callback before confirming the permanent move in the WordPress notice. Keep the original merchant, store and environment. Do not confirm the move on a staging copy.
+
+**Extension hooks** — `waffo_pancake_access_granted` and `waffo_pancake_access_revoked` receive the WordPress user ID, product ID, original WooCommerce order ID and paid-through Unix timestamp. These events describe a single subscription. Check other qualifying plans before removing a shared entitlement. Make listeners idempotent. Use WooCommerce → Status → Scheduled Actions to monitor the `waffo-pancake` group. Set up a system cron on low-traffic sites.
+
+## Checkout and account management
 
 Classic and block checkout show eligible buyers the trial charge and the regular price that follows. Under **My Account → Pancake subscriptions**, buyers can check payment status when a checkout link has already been used. Canceling an unpaid order from an older tab leaves a newly paid subscription active.
 
@@ -96,7 +106,7 @@ These steps apply to the separate WooCommerce Subscriptions extension. For the b
 Keep production sign-ups disabled until you test on an isolated store. Turning off new sign-ups leaves existing subscriptions running in Pancake.
 
 1. Install [WooCommerce Subscriptions](https://woocommerce.com/products/woocommerce-subscriptions/) on an isolated test store with HTTPS checkout and a webhook endpoint. Use the Pancake Test environment and a Test API key. The extension must allow automatic renewals. A copy of a live store can be locked to manual renewals.
-2. Create one simple subscription and enter the ID of an active Pancake subscription in the same store. Match the currency and billing interval. Weekly, monthly, quarterly and yearly plans are supported. The initial total and recurring total must match. Use one unit with no trial, coupon, sign-up fee, scheduled end or synchronized billing date.
+2. Create one virtual simple subscription and enter the ID of an active Pancake subscription in the same store. Match the currency and billing interval. Weekly, monthly, quarterly and yearly plans are supported. The initial total and recurring total must match. Use one unit with no trial, coupon, sign-up fee, scheduled end or synchronized billing date.
 3. Enabling sign-ups adds the subscription events automatically. If configuring manually, also subscribe to `subscription.activated`, `subscription.payment_succeeded`, `subscription.renewed`, `subscription.past_due`, `subscription.recovered`, `subscription.canceling`, `subscription.uncanceled` and `subscription.canceled`. Subscription updates depend on delivery of these [webhooks](https://docs.waffo.ai/api-reference/webhooks).
 4. Under **WooCommerce → Settings → Payments → Waffo Pancake**, enable fixed-price subscriptions. Complete a test checkout and check the first transaction ID. Use [Test Mode](https://docs.waffo.ai/features/test-mode) to simulate a renewal, failure and recovery. Verify one WooCommerce order per charge. Cancel through WooCommerce and check the cancellation in Pancake.
 5. Check missed deliveries in the Pancake dashboard. Review the remote subscription before retrying a cancellation. Plan switches and changes to renewal amounts or dates are outside this integration.
@@ -113,7 +123,7 @@ Merging into `main` does not publish a release. To publish a tested revision:
 
 1. Update the plugin header, `WAFFO_PANCAKE_WC_VERSION`, the stable tag and the changelog in `readme.txt`.
 2. Run [Publish to WordPress.org](https://github.com/waffo-com/waffo-pancake-woocommerce/actions/workflows/publish-wordpress.yml) on `main` with the version and **dry run** selected. Review the SVN changes.
-3. Push the matching Git tag (for example, `v0.1.9`). The workflow checks the version, runs PHPUnit and the WooCommerce integration suites, builds with production dependencies, publishes to SVN and verifies the tagged files.
+3. Push the matching Git tag (for example, `v0.1.10`). The workflow checks the version, runs PHPUnit and the WooCommerce integration suites, builds with production dependencies, publishes to SVN and verifies the tagged files.
 4. Verify the public listing and downloadable ZIP. A GitHub Release and its ZIP attachment are separate from the WordPress.org workflow.
 
 For screenshots, icons and listing text only, update `.wordpress-org/` and `readme.txt` on `main`, then run [Update WordPress.org listing](https://github.com/waffo-com/waffo-pancake-woocommerce/actions/workflows/update-wordpress-listing.yml) for the existing stable version.

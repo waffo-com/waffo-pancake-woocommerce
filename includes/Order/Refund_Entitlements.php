@@ -6,7 +6,7 @@ use WaffoPancake\Waffo_Settings;
 /** Preserve exactly the access affected by an asynchronous WooCommerce refund. */
 final class Refund_Entitlements
 {
-    private const STATE = '_waffo_refund_state';
+    public const STATE = '_waffo_refund_state';
     private const DOWNLOADS = '_waffo_refund_downloads';
 
     public static function register(): void

@@ -11,8 +11,39 @@ final class Checkout
 {
     public static function ready(): bool
     {
-        return Settings::get('native') === 'yes' && Settings::get('enabled') === 'yes'
+        Site_Binding::remember();
+        return !Site_Binding::moved() && Settings::get('native') === 'yes' && Settings::get('enabled') === 'yes'
             && Settings::is_api_configured() && Webhook_Setup::verified() && Offer::environment_matches();
+    }
+
+    public static function change(\WC_Order $source, int $target): array
+    {
+        $product = wc_get_product($target);
+        $plan = Offer::read($product);
+        $old = $source->get_meta(Records::PLAN);
+        if (!Records::owns($source) || !$source->get_customer_id() || $source->get_customer_id() !== get_current_user_id()
+            || !Offer::eligible($product,$plan) || !Offer::switchable($old, $plan)) {
+            throw new \RuntimeException('This product is not part of the current plan group.');
+        }
+        Subscriptions::refresh($source->get_id());
+        $order = wc_create_order(['customer_id'=>$source->get_customer_id(), 'created_via'=>'waffo_change']);
+        if (is_wp_error($order)) {
+            throw new \RuntimeException('Cannot create plan change.');
+        }
+        $order->set_address($source->get_address('billing'), 'billing');
+        $order->set_currency($source->get_currency());
+        $order->set_payment_method(Settings::GATEWAY_ID);
+        $order->add_product($product,1);
+        $order->calculate_totals();
+        $order->save();
+        try {
+            return self::start($order, wc_get_order($source->get_id()));
+        } catch (\Throwable $e) {
+            if (!$order->get_meta(Records::PLAN)) {
+                $order->update_status('cancelled','Plan change could not be started.');
+            }
+            throw $e;
+        }
     }
 
     public static function start(\WC_Order $order, ?\WC_Order $origin = null): array
@@ -80,6 +111,8 @@ final class Checkout
                 $order->update_meta_data('_waffo_native_deadline', time() + $payload['expiresInSeconds'] + 120);
             }
             $order->save_meta_data();
+            Records::invalidate($user);
+            Subscription_Checks::at($order->get_id(), (int)$order->get_meta('_waffo_native_deadline'));
             $payload['metadata'] = ['wooCheckout'=>$attempt];
             $client = new Native_Client();
             $session = $client->checkout($payload, $attempt);

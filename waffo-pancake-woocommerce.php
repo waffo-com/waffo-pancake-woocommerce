@@ -3,7 +3,7 @@
  * Plugin Name:          Waffo Pancake for WooCommerce
  * Plugin URI:           https://github.com/waffo-com/waffo-pancake-woocommerce
  * Description:          Accept payments via Waffo Pancake hosted checkout. Waffo Pancake acts as Merchant of Record for software and digital products.
- * Version:              0.1.9
+ * Version:              0.1.10
  * Author:               Waffo
  * Author URI:           https://waffo.ai
  * Requires at least:    6.5
@@ -20,7 +20,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('WAFFO_PANCAKE_WC_VERSION', '0.1.9');
+define('WAFFO_PANCAKE_WC_VERSION', '0.1.10');
 define('WAFFO_PANCAKE_WC_PLUGIN_FILE', __FILE__);
 define('WAFFO_PANCAKE_WC_PLUGIN_DIR', plugin_dir_path(__FILE__));
 
@@ -30,6 +30,7 @@ require_once WAFFO_PANCAKE_WC_PLUGIN_DIR . 'vendor/autoload.php';
 register_activation_hook(__FILE__, [\WaffoPancake\Cron\Waffo_Reconcile_Scheduler::class, 'activate']);
 register_deactivation_hook(__FILE__, [\WaffoPancake\Cron\Waffo_Reconcile_Scheduler::class, 'deactivate']);
 
+register_deactivation_hook(__FILE__, [\WaffoPancake\Native\Subscription_Checks::class, 'deactivate']);
 register_deactivation_hook(__FILE__, [\WaffoPancake\Webhook\Webhook_Setup::class, 'deactivate']);
 
 // 声明兼容 HPOS（高性能订单存储）和区块结账页；两者都是新 WooCommerce 店铺的默认设置
@@ -67,6 +68,9 @@ add_action('plugins_loaded', function () {
     });
 
     \WaffoPancake\Product\Waffo_Product_Fields::register();
+    \WaffoPancake\Native\Records::register();
+    \WaffoPancake\Native\Site_Binding::register();
+    \WaffoPancake\Native\Subscription_Checks::register();
     \WaffoPancake\Native\Subscriptions::register();
     \WaffoPancake\Native\Product_Editor::register();
     \WaffoPancake\Native\Storefront::register();
@@ -76,6 +80,7 @@ add_action('plugins_loaded', function () {
 
     \WaffoPancake\Subscription\Subscription_Cancellation::register();
     \WaffoPancake\Order\Refund_Entitlements::register();
+    \WaffoPancake\Order\Refund_Requests::register();
 
     // 给本网关的WC退款记录打标识，refund.failed 时据此撤销（见 Waffo_Order_Sync::roll_back_refund）
     add_action('woocommerce_create_refund', [\WaffoPancake\Gateway\WC_Gateway_Waffo_Pancake::class, 'tag_refund'], 10, 2);

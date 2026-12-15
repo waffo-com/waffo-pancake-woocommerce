@@ -7,6 +7,18 @@ use WaffoPancake\Waffo_Settings as Settings;
 
 final class Records
 {
+    private const CANDIDATES = 'waffo_membership_candidates';
+
+    public static function register(): void
+    {
+        wp_cache_add_non_persistent_groups([self::CANDIDATES]);
+    }
+
+    public static function invalidate(int $user): void
+    {
+        wp_cache_delete($user, self::CANDIDATES);
+    }
+
     public const PLAN = '_waffo_native_plan';
     public const SCOPE = '_waffo_native_scope';
     public const STATE = '_waffo_native_state';
@@ -17,7 +29,7 @@ final class Records
     {
         $meta = [];
         foreach ($conditions as $key=>$value) {
-            $meta[] = ['key'=>$key, 'value'=>(string)$value];
+            $meta[] = is_array($value) ? ['key'=>$key, 'value'=>$value, 'compare'=>'IN'] : ['key'=>$key, 'value'=>(string)$value];
         }
         $query = ['meta_query'=>$meta, 'orderby'=>'ID', 'order'=>'DESC'];
         if (OrderUtil::custom_orders_table_usage_is_enabled()) {
@@ -45,16 +57,29 @@ final class Records
         }
     }
 
-    public static function customer(int $user): array
+    public static function customer(int $user, array $products = []): array
     {
-        if (!$user || !Offer::environment_matches()) {
+        if (!$user || !Offer::environment_matches() || Site_Binding::moved()) {
             return [];
         }
-        $ids = self::find([self::SCOPE=>Offer::scope(), '_waffo_native_user'=>$user]);
+        $conditions = [self::SCOPE=>Offer::scope(), '_waffo_native_user'=>$user];
+        if ($products) {
+            // Only cache candidate IDs, never the access decision or paid-through time.
+            $conditions += [self::OPEN=>'yes', '_waffo_native_product'=>$products];
+            $cache = wp_cache_get($user, self::CANDIDATES) ?: [];
+            $key = md5(wp_json_encode($conditions));
+            if (!isset($cache[$key])) {
+                $cache[$key] = self::find($conditions);
+                wp_cache_set($user, $cache, self::CANDIDATES, MINUTE_IN_SECONDS);
+            }
+            $ids = $cache[$key];
+        } else {
+            $ids = self::find($conditions);
+        }
         $orders = [];
         foreach ($ids as $id) {
             $order = wc_get_order($id);
-            if (self::owns($order) && $order->get_customer_id() === $user) {
+            if (self::owns($order) && $order->get_customer_id() === $user && (!$products || self::ongoing($order))) {
                 $orders[] = $order;
             }
         }
@@ -64,6 +89,9 @@ final class Records
     /** A buyer can use a trial only once across all products in the same plan group. */
     public static function eligibility(array $offer, int $user, int $order = 0, int $previous = 0): array
     {
+        if (Site_Binding::moved()) {
+            return ['available'=>false, 'trial'=>false];
+        }
         $trial = !$previous && $offer['days'] > 0;
         foreach (self::customer($user) as $existing) {
             if (in_array($existing->get_id(), [$order, $previous], true)
@@ -82,7 +110,7 @@ final class Records
 
     public static function bound($order): bool
     {
-        return $order && Offer::environment_matches() && $order->get_payment_method() === Settings::GATEWAY_ID
+        return $order && !Site_Binding::moved() && Offer::environment_matches() && $order->get_payment_method() === Settings::GATEWAY_ID
             && $order->get_meta(self::SCOPE) === Offer::scope()
             && $order->get_meta(self::PLAN) && Checkout_Attempt::reference($order)
             && Checkout_Attempt::belongs_to_store($order);

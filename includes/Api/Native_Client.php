@@ -30,10 +30,7 @@ final class Native_Client
 
     public function verify_store(): void
     {
-        $data = $this->query('query VerifyStore($id:String!){ store(id:$id){ id } }', ['id'=>$this->store]);
-        if (!$this->store || ($data['store']['id'] ?? '') !== $this->store) {
-            throw new Waffo_Api_Exception('Invalid subscription store.');
-        }
+        $this->api->verify_store($this->store, $this->mode);
     }
 
     public function create(array $offer, string $name, string $operation): string

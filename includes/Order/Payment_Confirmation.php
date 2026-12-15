@@ -26,8 +26,8 @@ final class Payment_Confirmation
         if (($data['currency'] ?? '') !== $currency || !is_numeric($amount) || $amount <= 0) {
             return 'missing charge or wrong currency';
         }
-        $total = Waffo_Money::from_order_total($order->get_total(), $currency);
-        if (Waffo_Money::from_order_total((string) $amount, $currency) !== $total
+        $total = Waffo_Money::exact((string) $order->get_total(), $currency);
+        if ($total === null || Waffo_Money::exact((string) $amount, $currency) !== $total
             || !Checkout_Attempt::matches_amount($order, $currency, $total)) {
             return 'charge or original checkout total mismatch';
         }
