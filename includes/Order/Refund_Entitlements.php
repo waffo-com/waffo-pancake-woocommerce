@@ -49,9 +49,27 @@ final class Refund_Entitlements
     {
         $refund = wc_get_order($refund_id);
         if ($refund && $refund->get_parent_id() === $order_id && $refund->get_meta(self::STATE) === 'creating') {
+            self::suspend_downloads($order_id, $refund);
             $refund->update_meta_data(self::STATE, 'pending');
             $refund->save_meta_data();
             do_action('waffo_pancake_refund_pending', $order_id);
+        }
+    }
+
+    /** Some Woo versions leave downloads in place. Only suspend grants captured for these lines. */
+    private static function suspend_downloads(int $order_id, \WC_Order_Refund $refund): void
+    {
+        $captured = $refund->get_meta(self::DOWNLOADS);
+        if (!$captured) {
+            return;
+        }
+        $store = \WC_Data_Store::load('customer-download');
+        foreach ($store->get_downloads(['order_id'=>$order_id]) as $grant) {
+            $prior = $captured[$grant->get_id()] ?? null;
+            if ($prior && $prior['product_id'] === $grant->get_product_id()
+                && $prior['download_id'] === $grant->get_download_id()) {
+                $store->delete_by_id($grant->get_id());
+            }
         }
     }
 
