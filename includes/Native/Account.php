@@ -53,7 +53,7 @@ final class Account
             !empty($state['refunded']) => __('Current period refunded', 'waffo-pancake-for-woocommerce'),
             $status === 'past_due' => __('Payment overdue', 'waffo-pancake-for-woocommerce'),
             !$access => __('Access ended', 'waffo-pancake-for-woocommerce'),
-            $status === 'canceling' => __('Auto-renewal off', 'waffo-pancake-for-woocommerce'),
+            in_array($status, ['canceling','canceled'], true) => __('Auto-renewal off', 'waffo-pancake-for-woocommerce'),
             !empty($state['trial']) && $state['period'] === 1 => __('Trial active', 'waffo-pancake-for-woocommerce'),
             default => __('Active', 'waffo-pancake-for-woocommerce'),
         };

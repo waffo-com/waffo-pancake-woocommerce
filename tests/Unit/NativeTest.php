@@ -33,6 +33,22 @@ final class NativeTest extends TestCase
         self::assertTrue(Payments::access(['status'=>'trialing']+$state,999));
     }
 
+    public function test_period_end_cancellation_respects_the_verified_term(): void
+    {
+        $state = ['status'=>'canceled','cancelEffectiveMode'=>'period_end','end'=>1000,'period'=>2,'paid'=>2];
+        self::assertTrue(Payments::access($state,999));
+        self::assertFalse(Payments::access($state,1000));
+        self::assertFalse(Payments::access($state,1001));
+        foreach ([
+            ['cancelEffectiveMode'=>null], ['cancelEffectiveMode'=>'now'], ['cancelEffectiveMode'=>'unknown'],
+            ['status'=>'canceling','cancelEffectiveMode'=>'now'], ['status'=>'expired'], ['status'=>'closed'],
+            ['successor'=>'ORD_replacement'], ['refunded'=>true], ['paid'=>1], ['paid'=>0], ['end'=>0],
+        ] as $override) {
+            self::assertFalse(Payments::access($override+$state,999), json_encode($override));
+        }
+        self::assertTrue(Payments::access(['status'=>'canceling','successor'=>'ORD_scheduled']+$state,999));
+    }
+
     public function test_switch_requires_another_product_in_the_same_group_and_currency(): void
     {
         $basic = ['product'=>1,'group'=>'courses','currency'=>'USD'];

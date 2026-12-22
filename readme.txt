@@ -4,7 +4,7 @@ Tags: payments, checkout, merchant of record, digital products, payment gateway
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.1.10
+Stable tag: 0.1.11
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -133,6 +133,10 @@ Make sure the webhook is registered in the Waffo Dashboard with the correct URL 
 
 == Changelog ==
 
+= 0.1.11 =
+* Keep built-in membership access until the paid period ends when Pancake confirms a scheduled cancellation early.
+* Show "Auto-renewal off" while access remains available. Immediate cancellations and confirmed full refunds of the current period end access immediately.
+
 = 0.1.10 =
 * Block mismatched API environments, shipping and totals that cannot be charged exactly in the order currency.
 * Keep uncertain refund requests linked to their original reference. Check pending refunds in the background or from Order actions.
@@ -191,6 +195,9 @@ Make sure the webhook is registered in the Waffo Dashboard with the correct URL 
 * First beta release: one-time payments through Waffo hosted checkout, signed webhooks, background reconciliation and refund requests.
 
 == Upgrade Notice ==
+
+= 0.1.11 =
+Fixes early loss of member page access after turning off renewal. For an affected order still within its paid period, use Check Pancake status.
 
 = 0.1.10 =
 Use virtual products without shipping. Check your API key environment. On a permanent move, verify the new callback and confirm the move in WordPress.

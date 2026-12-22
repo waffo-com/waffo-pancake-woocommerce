@@ -11,9 +11,18 @@ final class Payments
 {
     public static function access(array $state, int $now): bool
     {
-        return in_array($state['status'] ?? '', ['active','trialing','canceling','past_due'], true)
-            && ($state['paid'] ?? 0) > 0 && $state['paid'] === ($state['period'] ?? null)
-            && empty($state['refunded']) && $now < ($state['end'] ?? 0);
+        if (($state['paid'] ?? 0) <= 0 || $state['paid'] !== ($state['period'] ?? null)
+            || !empty($state['refunded']) || $now >= ($state['end'] ?? 0)) {
+            return false;
+        }
+        // The provider can confirm cancellation before the paid period ends.
+        $mode = $state['cancelEffectiveMode'] ?? null;
+        return match ($state['status'] ?? '') {
+            'active', 'trialing', 'past_due' => true,
+            'canceling' => $mode !== 'now',
+            'canceled' => $mode === 'period_end' && empty($state['successor']),
+            default => false,
+        };
     }
 
     public static function verified(array $plan, array $row): array

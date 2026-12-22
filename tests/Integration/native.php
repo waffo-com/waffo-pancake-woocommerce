@@ -196,13 +196,15 @@ $bad['data']['orderMetadata']['wooCheckout'] = 'wrong';
 $sync->apply_webhook_event($bad);
 $check(!Access::allowed($page),'Unrelated checkout cannot grant access');
 $apiOrder['payments'] = [$charge(1,'0.00'), ['id'=>'PAY_other'] + $charge(1,'0.00')];
-$rejected = false;
-try {
-    Subscriptions::refresh($id);
-} catch (RuntimeException $e) {
-    $rejected = true;
-}
-$check($rejected && Subscriptions::cancellable(Records::state(wc_get_order($id)))
+$expectRejected = static function (int $id) {
+    try {
+        Subscriptions::refresh($id);
+    } catch (RuntimeException $e) {
+        return true;
+    }
+    return false;
+};
+$check($expectRejected($id) && Subscriptions::cancellable(Records::state(wc_get_order($id)))
     && !Access::allowed($page) && !wc_get_order($id)->get_date_paid(),
     'Conflicting initial charges keep cancellation available without a payment or access');
 $apiOrder['payments'] = [];
@@ -295,18 +297,10 @@ $check(str_contains($summary,'Active') && !str_contains($summary,'Trial active')
 $apiOrder['isInTrial'] = false;
 $apiOrder['status'] = 'active';
 Subscriptions::refresh($id);
-$expectRejected = static function () use ($id) {
-    try {
-        Subscriptions::refresh($id);
-    } catch (RuntimeException $e) {
-        return true;
-    }
-    return false;
-};
 $good = $apiOrder;
 foreach (['currentPeriodEnd'=>null,'payments'=>[],'currentPeriodNumber'=>1,'testMode'=>$mode!=='test','storeId'=>'STO_other'] as $field=>$badValue) {
     $apiOrder[$field]=$badValue;
-    $check($expectRejected() && Records::state(wc_get_order($id))===$state && Access::allowed($page), 'Incomplete or stale '.$field.' cannot overwrite verified access');
+    $check($expectRejected($id) && Records::state(wc_get_order($id))===$state && Access::allowed($page), 'Incomplete or stale '.$field.' cannot overwrite verified access');
     $apiOrder=$good;
 }
 $sync->apply_webhook_event($event);
@@ -356,6 +350,24 @@ $settings['store_id']='STO_n';
 $settings['environment']=$mode==='prod'?'test':'prod';
 $check(!Access::allowed($page),'No cross-environment grant');
 $settings['environment']=$mode;
+$apiOrder['status']='canceled';
+$apiOrder['cancelEffectiveMode']='period_end';
+$canceled = ['eventType'=>'subscription.canceled'] + $event;
+$sync->apply_webhook_event($canceled);
+$sync->apply_webhook_event($canceled);
+$ending = wc_get_order($id);
+$end = Records::state($ending)['end'];
+$response = rest_do_request(new WP_REST_Request('GET','/wp/v2/pages/'.$page));
+ob_start();
+Account::details($ending);
+$summary = ob_get_clean();
+$check(str_contains(end($posts['/v1/graphql'])['query'],'cancelEffectiveMode')
+    && Records::ongoing($ending) && !Records::eligibility($offer,$user)['available']
+    && as_has_scheduled_action(Subscription_Checks::CHECK, [$id, $end, 0], 'waffo-pancake')
+    && Access::allowed($page) && $response->get_status()===200
+    && str_contains($summary,'Auto-renewal off') && !str_contains($summary,'Cancel auto-renewal')
+    && array_column($accessEvents,0)===['granted'],
+    'Early cancellation confirmations preserve the paid pages, deadline and account status without duplicate grants');
 $apiOrder['payments'][0]['isFullyRefunded']=true;
 Subscriptions::refresh($id);
 $check(Access::allowed($page),'An earlier refund cannot revoke the paid renewal');
@@ -364,13 +376,15 @@ Subscriptions::refresh($id);
 $check(!Access::allowed($page),'Refunded latest period ends access');
 Subscriptions::refresh($id);
 $check(array_column($accessEvents,0)===['granted','revoked'], 'Renewal and repeated refund deliveries do not duplicate membership transitions');
-$apiOrder['status']='canceled';
-Subscriptions::refresh($id);
 $check(!Records::ongoing(wc_get_order($id)),'Terminated plan removed from scheduled reconciliation');
+$apiOrder['payments'][1]['isFullyRefunded']=false;
+$check($expectRejected($id) && !Access::allowed($page) && !Records::ongoing(wc_get_order($id)),
+    'A stale cancellation snapshot cannot undo a confirmed full refund');
+$apiOrder['payments'][1]['isFullyRefunded']=true;
 $renewal->delete(true);
-$check($expectRejected() && !wc_get_orders(['parent'=>$id,'type'=>'shop_order']),'Replaying a deleted historical renewal never creates a replacement');
+$check($expectRejected($id) && !wc_get_orders(['parent'=>$id,'type'=>'shop_order']),'Replaying a deleted historical renewal never creates a replacement');
 $apiOrder['status']='active';
-$check($expectRejected() && !Access::allowed($page),'A delayed active snapshot cannot reopen a terminated subscription');
+$check($expectRejected($id) && !Access::allowed($page),'A delayed active snapshot cannot reopen a terminated subscription');
 $product->set_regular_price('10');
 $product->save();
 WC()->cart->add_to_cart($product->get_id());
@@ -390,10 +404,30 @@ $repeat->save_meta_data();
 Subscriptions::refresh($repeat->get_id());
 $repeat = wc_get_order($repeat->get_id());
 $check($repeat->has_status('cancelled') && !Records::ongoing($repeat),'An abandoned checkout without a remote order stops blocking a new subscription');
+$manualId = $make()->get_id();
+$check($gateway->process_payment($manualId)['result']==='success','Checkout for a merchant cancellation');
+$apiOrder = [
+    'id'=>'ORD_manual','orderMerchantExternalId'=>(string)$manualId,
+    'metadata'=>end($posts['/v1/actions/checkout/create-session'])['metadata'],
+    'currentPeriodNumber'=>1,'payments'=>[['id'=>'PAY_manual','orderId'=>'ORD_manual']+$charge(1,'10.00')],
+] + $good;
+Subscriptions::refresh($manualId);
+$check(Access::allowed($page),'The paid plan is accessible before immediate cancellation');
+$apiOrder['status']='canceling';
+$apiOrder['cancelEffectiveMode']='now';
+Subscriptions::refresh($manualId);
+$check(!Access::allowed($page),'Immediate cancellation ends access before the final provider confirmation');
+$apiOrder['status']='canceled';
+Subscriptions::refresh($manualId);
+$apiOrder['cancelEffectiveMode']='period_end';
+$check($expectRejected($manualId) && !Records::ongoing(wc_get_order($manualId)) && !Access::allowed($page)
+    && array_column(array_slice($accessEvents,2),0)===['granted','revoked'],
+    'An older scheduled cancellation cannot reverse an immediate cancellation');
+
 $source = $make();
 $check($gateway->process_payment($source->get_id())['result']==='success','Returning buyer can restart after checkout expiry');
 $apiOrder = $good;
-$apiOrder['metadata'] = $posts['/v1/actions/checkout/create-session'][2]['metadata'];
+$apiOrder['metadata'] = end($posts['/v1/actions/checkout/create-session'])['metadata'];
 $apiOrder['orderMerchantExternalId'] = (string)$source->get_id();
 $apiOrder['id'] = 'ORD_return';
 $apiOrder['currentPeriodNumber'] = 1;
@@ -430,7 +464,7 @@ $target->set_status('publish');
 $target->update_meta_data(Offer::KEY,$product->get_meta(Offer::KEY));
 $target->save();
 $switch = Checkout::change($source,$target->get_id());
-$change = $posts['/v1/actions/checkout/create-session'][3];
+$change = end($posts['/v1/actions/checkout/create-session']);
 $check($switch['result']==='success' && $change['originOrderId']==='ORD_return' && !$change['withTrial']
     && $change['changeTiming']==='next_period' && $change['productId']==='PROD_next'
     && $change['priceSnapshot']['amount']==20,'A switch close to renewal uses the original buyer, next period and no second trial');
@@ -447,8 +481,20 @@ if ($mode==='prod') {
         $check($redacted->get_customer_id()===$user && $redacted->get_transaction_id()
             && $redacted->get_billing_email()!==wp_get_current_user()->user_email,'An open order retains billing references through Woo erasure');
     }
-    $apiOrder['status']='canceled';
-    Subscriptions::refresh($source->get_id());
+}
+$apiOrder['status']='canceled';
+$apiOrder['cancelEffectiveMode']='period_end';
+$sourceId = $source->get_id();
+Subscriptions::refresh($sourceId);
+$check(Access::allowed($page) && Records::ongoing(wc_get_order($sourceId)), 'Paid access survives early cancellation until the deadline');
+$due = Records::state(wc_get_order($sourceId))['end'];
+$apiOrder['currentPeriodEnd']=gmdate('Y-m-d\TH:i:s.000\Z',time()-1);
+Subscription_Checks::check($sourceId, $due, 0);
+Subscription_Checks::check($sourceId, $due, 0);
+$check(!Access::allowed($page) && !Records::ongoing(wc_get_order($sourceId))
+    && array_column(array_filter($accessEvents,static fn($event)=>$event[3]===$sourceId),0)===['granted','revoked'],
+    'The deadline closes the membership and revokes exactly once');
+if ($mode==='prod') {
     foreach ($orderIds as $orderId) {
         $redacted = wc_get_order($orderId);
         $check(!$redacted->get_customer_id() && !$redacted->get_transaction_id() && !$redacted->get_meta('_waffo_native_user')

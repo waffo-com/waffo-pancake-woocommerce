@@ -111,7 +111,7 @@ final class Native_Client
         $data = $this->query('query Membership($store:String!,$ref:String!) {
             subscriptionOrders(storeId:$store,limit:50,filter:{orderMerchantExternalId:{eq:$ref}}) {
                 id storeId orderMerchantExternalId metadata testMode status currency billingPeriod
-                changeOriginOrderId supersededByOrderId currentPeriodNumber currentPeriodEnd isInTrial
+                changeOriginOrderId supersededByOrderId currentPeriodNumber currentPeriodEnd cancelEffectiveMode isInTrial
                 subscriptionProduct {id} priceSnapshot {currency regularPhase {listTotal total}}
                 payments {id status periodNumber isFullyRefunded testMode orderId
                     pspAmountDetails {currency amount}

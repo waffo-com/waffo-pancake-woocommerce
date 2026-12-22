@@ -177,8 +177,11 @@ final class Subscriptions
         }
         $period = (int)$row['currentPeriodNumber'];
         $terminal = in_array($row['status'], self::TERMINAL, true);
+        $mode = $row['cancelEffectiveMode'] ?? null;
+        $reversesImmediateCancel = ($state['cancelEffectiveMode'] ?? null) === 'now' && $mode === 'period_end';
         if (($confirmed && !$terminal && $row['status'] !== $confirmed)
             || $period < ($state['period'] ?? 0)
+            || $reversesImmediateCancel
             || (!$terminal && in_array($state['status'] ?? '', self::TERMINAL, true))) {
             throw new \RuntimeException('Stale subscription snapshot.');
         }
@@ -189,8 +192,9 @@ final class Subscriptions
         try {
             $charges = Payments::verified($plan, $row);
             $current = $charges[$period] ?? null;
-            if (!$terminal && !empty($state['paid']) && $period === $state['paid']
-                && (!$current || !$end || ($state['refunded'] && !$current['refunded']))) {
+            $losesRefund = !empty($state['refunded']) && empty($current['refunded']);
+            if (!empty($state['paid']) && $period === $state['paid']
+                && ($losesRefund || (!$terminal && (!$current || !$end)))) {
                 throw new \RuntimeException('Incomplete subscription period. Retry reconciliation.');
             }
             foreach ($charges as $n=>$payment) {
@@ -208,6 +212,9 @@ final class Subscriptions
             // Keep cancellation available on accounting conflicts. Never extend access here.
             $state['id'] = $row['id'];
             $state['status'] = $row['status'];
+            if ($mode !== 'period_end') {
+                $state['cancelEffectiveMode'] = $mode;
+            }
             $state['successor'] = $row['supersededByOrderId'] ?? '';
             $state['orders'] = $orders;
             $state['started'] = !empty($charges) || !empty($state['started']);
@@ -220,6 +227,7 @@ final class Subscriptions
         }
         $next = [
             'id'=>$row['id'], 'status'=>$row['status'], 'trial'=>$row['isInTrial'],
+            'cancelEffectiveMode'=>$mode,
             'period'=>$period, 'paid'=>$current ? $period : 0, 'end'=>$end,
             'refunded'=>$current['refunded'] ?? false, 'orders'=>$orders,
             'successor'=>$row['supersededByOrderId'] ?? '',
@@ -231,11 +239,16 @@ final class Subscriptions
         if ($row['status'] !== 'pending' || ($plan['origin'] && !empty($row['payments']))) {
             $order->delete_meta_data('_waffo_resume');
         }
-        if (!$pending && $terminal) {
+        $access = Payments::access($next, time());
+        $settled = $terminal && !$pending && !$access;
+        if ($settled) {
             $order->delete_meta_data(Records::OPEN);
+        } elseif ($access && !Records::ongoing($order)) {
+            // A status check can repair an early closure from a previous version.
+            $order->update_meta_data(Records::OPEN, 'yes');
         }
         Membership::save($order, $next);
-        if (!$pending && $terminal) {
+        if ($settled) {
             Guards::finish_erasure($order, $orders);
             $order->save_meta_data();
         }
