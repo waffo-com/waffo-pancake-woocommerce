@@ -30,7 +30,7 @@ Each verified payment is recorded once in WooCommerce. The original order links 
 
 **Before disabling the plugin**, stop remote billing separately and protect any private pages another way. To pause only new sales, turn off **Built-in subscriptions** and leave the plugin active.
 
-## Supported in 0.1.12
+## Supported in 0.1.13
 
 - One virtual simple product per order. Shipping and physical goods are unsupported. One-time purchases can include multiple units.
 - [Built-in subscriptions](#built-in-subscriptions) for one unit of a virtual simple product, with optional trials, Pancake discount codes, plan changes and member pages.
@@ -46,9 +46,9 @@ Stores already using WooCommerce Subscriptions can keep using the [fixed-price i
 > A failed line-item refund restores the remaining downloads and original expiry. A full refund of the latest subscription payment only ends pending-cancel access after confirmation.
 > Wait for the previous refund to finish and check the final result in the Waffo Dashboard.
 
-## Upgrading to 0.1.12
+## Upgrading to 0.1.13
 
-Waffo hosted checkout is moving to `checkout.waffo.ai`. Built-in subscriptions in 0.1.11 and earlier only accept `pancake.waffo.ai` and cannot start or resume checkout on the new address. Upgrade before the move. One-time purchases and the WooCommerce Subscriptions integration are unaffected. No settings changes are required.
+Waffo hosted checkout is moving to `checkout.waffo.ai`, and test mode to `checkout-sandbox.waffo.ai`. Built-in subscriptions in 0.1.11 and earlier only accept `pancake.waffo.ai` and cannot start or resume checkout on the new addresses. Version 0.1.12 accepts `checkout.waffo.ai` but not the test address. Upgrade before the move. One-time purchases and the WooCommerce Subscriptions integration are unaffected. No settings changes are required.
 
 ### Upgrading from 0.1.10 or earlier
 
@@ -131,7 +131,7 @@ Merging into `main` does not publish a release. To publish a tested revision:
 
 1. Update the plugin header, `WAFFO_PANCAKE_WC_VERSION`, the stable tag and the changelog in `readme.txt`.
 2. Run [Publish to WordPress.org](https://github.com/waffo-com/waffo-pancake-woocommerce/actions/workflows/publish-wordpress.yml) on `main` with the version and **dry run** selected. Review the SVN changes.
-3. Push the matching Git tag (for example, `v0.1.12`). The workflow checks the version, runs PHPUnit and the WooCommerce integration suites, builds with production dependencies, publishes to SVN and verifies the tagged files.
+3. Push the matching Git tag (for example, `v0.1.13`). The workflow checks the version, runs PHPUnit and the WooCommerce integration suites, builds with production dependencies, publishes to SVN and verifies the tagged files.
 4. Verify the public listing and downloadable ZIP. A GitHub Release and its ZIP attachment are separate from the WordPress.org workflow.
 
 For screenshots, icons and listing text only, update `.wordpress-org/` and `readme.txt` on `main`, then run [Update WordPress.org listing](https://github.com/waffo-com/waffo-pancake-woocommerce/actions/workflows/update-wordpress-listing.yml) for the existing stable version.

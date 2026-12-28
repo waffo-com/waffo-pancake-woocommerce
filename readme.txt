@@ -4,7 +4,7 @@ Tags: payments, checkout, merchant of record, digital products, payment gateway
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.1.12
+Stable tag: 0.1.13
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -133,6 +133,9 @@ Make sure the webhook is registered in the Waffo Dashboard with the correct URL 
 
 == Changelog ==
 
+= 0.1.13 =
+* Accept the new Waffo test checkout address `checkout-sandbox.waffo.ai` for built-in subscriptions.
+
 = 0.1.12 =
 * Accept the new Waffo hosted checkout address `checkout.waffo.ai` for built-in subscriptions, alongside `pancake.waffo.ai`.
 
@@ -198,6 +201,9 @@ Make sure the webhook is registered in the Waffo Dashboard with the correct URL 
 * First beta release: one-time payments through Waffo hosted checkout, signed webhooks, background reconciliation and refund requests.
 
 == Upgrade Notice ==
+
+= 0.1.13 =
+Required to test built-in subscriptions after Waffo moves test checkout to checkout-sandbox.waffo.ai. No settings changes are required.
 
 = 0.1.12 =
 Required before Waffo moves hosted checkout to checkout.waffo.ai. Earlier versions cannot start or resume built-in subscription checkouts on the new address. No settings changes are required.

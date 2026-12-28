@@ -6,7 +6,7 @@ use WaffoPancake\Waffo_Settings as Settings;
 /** Pancake contract for a single merchant and environment. */
 final class Native_Client
 {
-    public const CHECKOUT_HOSTS = ['pancake.waffo.ai', 'checkout.waffo.ai'];
+    public const CHECKOUT_HOSTS = ['pancake.waffo.ai', 'checkout.waffo.ai', 'checkout-sandbox.waffo.ai'];
 
     public static function is_checkout_url(string $url): bool
     {
