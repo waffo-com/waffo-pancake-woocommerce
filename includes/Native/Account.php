@@ -198,7 +198,7 @@ final class Account
 
     private static function redirect_to_checkout(string $url): never
     {
-        add_filter('allowed_redirect_hosts', static fn($hosts) => array_merge($hosts, [Native_Client::CHECKOUT_HOST]));
+        add_filter('allowed_redirect_hosts', static fn($hosts) => array_merge($hosts, Native_Client::CHECKOUT_HOSTS));
         wp_safe_redirect($url, 303);
         exit;
     }
