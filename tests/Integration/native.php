@@ -68,7 +68,7 @@ add_filter('pre_http_request',static function ($pre,$args,$url) use (&$posts,&$a
         ]]],'subscriptionProduct'=>$products[$body['variables']['id'] ?? ''] ?? null,
             'subscriptionOrders'=>$apiOrder ? [$apiOrder] : []];
     } elseif ($path === '/v1/actions/checkout/create-session') {
-        $data = ['sessionId'=>'session','checkoutUrl'=>'https://pancake.waffo.ai/store/qa'];
+        $data = ['sessionId'=>'session','checkoutUrl'=>'https://checkout.waffo.ai/store/qa'];
     } elseif ($path === '/v1/actions/auth/issue-session-token') {
         $data = ['token'=>'fixture'];
     } else {

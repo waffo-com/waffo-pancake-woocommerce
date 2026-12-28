@@ -4,7 +4,7 @@ Tags: payments, checkout, merchant of record, digital products, payment gateway
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.1.11
+Stable tag: 0.1.12
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -133,6 +133,9 @@ Make sure the webhook is registered in the Waffo Dashboard with the correct URL 
 
 == Changelog ==
 
+= 0.1.12 =
+* Accept the new Waffo hosted checkout address `checkout.waffo.ai` for built-in subscriptions, alongside `pancake.waffo.ai`.
+
 = 0.1.11 =
 * Keep built-in membership access until the paid period ends when Pancake confirms a scheduled cancellation early.
 * Show "Auto-renewal off" while access remains available. Immediate cancellations and confirmed full refunds of the current period end access immediately.
@@ -195,6 +198,9 @@ Make sure the webhook is registered in the Waffo Dashboard with the correct URL 
 * First beta release: one-time payments through Waffo hosted checkout, signed webhooks, background reconciliation and refund requests.
 
 == Upgrade Notice ==
+
+= 0.1.12 =
+Required before Waffo moves hosted checkout to checkout.waffo.ai. Earlier versions cannot start or resume built-in subscription checkouts on the new address. No settings changes are required.
 
 = 0.1.11 =
 Fixes early loss of member page access after turning off renewal. For an affected order still within its paid period, use Check Pancake status.

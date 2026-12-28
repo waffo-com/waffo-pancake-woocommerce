@@ -6,7 +6,13 @@ use WaffoPancake\Waffo_Settings as Settings;
 /** Pancake contract for a single merchant and environment. */
 final class Native_Client
 {
-    public const CHECKOUT_HOST = 'pancake.waffo.ai';
+    public const CHECKOUT_HOSTS = ['pancake.waffo.ai', 'checkout.waffo.ai'];
+
+    public static function is_checkout_url(string $url): bool
+    {
+        return wp_parse_url($url, PHP_URL_SCHEME) === 'https'
+            && in_array(wp_parse_url($url, PHP_URL_HOST), self::CHECKOUT_HOSTS, true);
+    }
 
     private Waffo_Api_Client $api;
     private string $store;
@@ -80,8 +86,7 @@ final class Native_Client
     {
         $session = $this->api->create_checkout_session($payload, $key, $this->mode);
         $url = $session['checkoutUrl'] ?? '';
-        if (wp_parse_url($url, PHP_URL_SCHEME) !== 'https'
-            || wp_parse_url($url, PHP_URL_HOST) !== self::CHECKOUT_HOST || str_contains($url, '#')) {
+        if (!self::is_checkout_url($url) || str_contains($url, '#')) {
             throw new Waffo_Api_Exception('Invalid Pancake checkout response.');
         }
         return $session;
@@ -89,7 +94,7 @@ final class Native_Client
 
     public function redirect(string $url, string $identity): string
     {
-        if (wp_parse_url($url, PHP_URL_HOST) !== self::CHECKOUT_HOST || wp_parse_url($url, PHP_URL_SCHEME) !== 'https') {
+        if (!self::is_checkout_url($url)) {
             throw new Waffo_Api_Exception('Invalid checkout host.');
         }
         $result = $this->api->issue_session_token(['storeId'=>$this->store,'buyerIdentity'=>$identity], $this->mode);
