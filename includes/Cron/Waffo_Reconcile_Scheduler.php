@@ -70,7 +70,7 @@ class Waffo_Reconcile_Scheduler
             return;
         }
 
-        if (!Waffo_Settings::is_api_configured()) {
+        if (!Waffo_Settings::is_api_configured() || !Waffo_Settings::environment_matches()) {
             return;
         }
 

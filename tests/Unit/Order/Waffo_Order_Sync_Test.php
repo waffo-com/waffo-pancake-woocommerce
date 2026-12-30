@@ -143,6 +143,9 @@ class Waffo_Order_Sync_Test extends TestCase
 
     protected function setUp(): void
     {
+        \WP_Mock::setUp();
+        \WP_Mock::userFunction('wp_get_environment_type')->andReturn('local');
+        \WP_Mock::userFunction('get_option')->andReturn([]);
         global $wpdb;
         $wpdb = \Mockery::mock();
         $wpdb->options = 'wp_options';
@@ -154,7 +157,7 @@ class Waffo_Order_Sync_Test extends TestCase
     protected function tearDown(): void
     {
         unset($GLOBALS['wpdb']);
-        \Mockery::close();
+        \WP_Mock::tearDown();
     }
 
     private function payment(string $id): array

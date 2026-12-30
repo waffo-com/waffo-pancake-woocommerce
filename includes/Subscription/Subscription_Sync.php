@@ -69,7 +69,12 @@ final class Subscription_Sync
 
         // Resolve before changing state. A failed lookup must leave this delivery retryable.
         $end = null;
-        if ($is_charge || in_array($status, ['active', 'pending-cancel'], true)) {
+        if ($status === 'cancelled' && $subscription->has_status(['active', 'pending-cancel'])) {
+            $end = self::paid_through($parent, $data['orderId']);
+            if ($end !== null) {
+                $status = 'pending-cancel';
+            }
+        } elseif ($is_charge || in_array($status, ['active', 'pending-cancel'], true)) {
             $end = Waffo_Settings::make_api_client()->subscription_period_end(
                 $data['orderId'],
                 Waffo_Settings::store_id(),
@@ -100,6 +105,26 @@ final class Subscription_Sync
         if ($end !== null) {
             self::sync_schedule($subscription, $end);
         }
+    }
+
+    /** A final notice can precede the paid cutoff. Keep the original WCS expiry action. */
+    private static function paid_through(\WC_Order $parent, string $remote_id): ?int
+    {
+        $remote = Waffo_Settings::make_api_client()->subscription_order(
+            $remote_id, Waffo_Settings::store_id(), (string) $parent->get_id(), Waffo_Settings::environment() === 'test'
+        );
+        if (($remote['cancelEffectiveMode'] ?? '') !== 'period_end') {
+            return null;
+        }
+        $period = (int) ($remote['currentPeriodNumber'] ?? 0);
+        $order = $period === 1 ? $parent : wc_get_order((int) $parent->get_meta(self::PERIOD_ORDER . $period));
+        if (!$order || !$order->get_date_paid() || $order->get_payment_method() !== Waffo_Settings::GATEWAY_ID
+            || !$order->get_transaction_id() || $order->get_transaction_id() !== $order->get_meta(Waffo_Order_Sync::META_PAYMENT_ID)
+            || $order->get_remaining_refund_amount() <= 0) {
+            return null;
+        }
+        $end = \WaffoPancake\Api\Waffo_Api_Client::period_end($remote['currentPeriodEnd'] ?? null);
+        return $end > time() ? $end : null;
     }
 
     private static function timestamp(string $timestamp): int

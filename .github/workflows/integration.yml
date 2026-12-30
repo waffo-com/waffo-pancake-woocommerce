@@ -70,6 +70,12 @@ jobs:
           wp eval 'if (!defined("WAFFO_PANCAKE_WC_VERSION")) { WP_CLI::error("Gateway did not load."); }'
           mkdir -p wp-content/mu-plugins
           echo "<?php add_filter('pre_wp_mail', '__return_true');" > wp-content/mu-plugins/no-mail.php
+      - name: Check payment availability on production and local sites
+        run: |
+          cd "$RUNNER_TEMP/wordpress"
+          wp eval-file "$GITHUB_WORKSPACE/tests/Integration/availability.php"
+          wp config set WP_ENVIRONMENT_TYPE local
+          wp eval-file "$GITHUB_WORKSPACE/tests/Integration/availability.php"
       - name: Check minimum-version gateway and scheduler
         if: matrix.suite == 'minimum'
         run: |

@@ -115,6 +115,10 @@ class Waffo_Order_Sync
      */
     public function apply_webhook_event(array $event): void
     {
+        if (!Waffo_Settings::environment_matches()
+            || (isset($event['mode']) && $event['mode'] !== Waffo_Settings::environment())) {
+            throw new \RuntimeException('Pancake webhook environment does not match this site.');
+        }
         $type = (string) ($event['eventType'] ?? '');
         $data = is_array($event['data'] ?? null) ? $event['data'] : [];
         $wc_order_id = $data['orderMerchantExternalId'] ?? '';
@@ -214,6 +218,10 @@ class Waffo_Order_Sync
             }
         }
 
+        if (!$target && $type === 'refund.succeeded') {
+            External_Refund::record($order, $event);
+            return;
+        }
         self::settle_refund($order, $target, $type === 'refund.succeeded');
     }
 

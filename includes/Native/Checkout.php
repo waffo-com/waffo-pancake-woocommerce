@@ -12,8 +12,8 @@ final class Checkout
     public static function ready(): bool
     {
         Site_Binding::remember();
-        return !Site_Binding::moved() && Settings::get('native') === 'yes' && Settings::get('enabled') === 'yes'
-            && Settings::is_api_configured() && Webhook_Setup::verified() && Offer::environment_matches();
+        return !Site_Binding::moved() && Settings::get('native') === 'yes'
+            && Settings::checkout_available() && Webhook_Setup::verified();
     }
 
     public static function change(\WC_Order $source, int $target): array

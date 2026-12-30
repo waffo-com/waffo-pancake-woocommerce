@@ -59,7 +59,7 @@ final class Records
 
     public static function customer(int $user, array $products = []): array
     {
-        if (!$user || !Offer::environment_matches() || Site_Binding::moved()) {
+        if (!$user || !Settings::environment_matches() || Site_Binding::moved()) {
             return [];
         }
         $conditions = [self::SCOPE=>Offer::scope(), '_waffo_native_user'=>$user];
@@ -110,7 +110,7 @@ final class Records
 
     public static function bound($order): bool
     {
-        return $order && !Site_Binding::moved() && Offer::environment_matches() && $order->get_payment_method() === Settings::GATEWAY_ID
+        return $order && !Site_Binding::moved() && Settings::environment_matches() && $order->get_payment_method() === Settings::GATEWAY_ID
             && $order->get_meta(self::SCOPE) === Offer::scope()
             && $order->get_meta(self::PLAN) && Checkout_Attempt::reference($order)
             && Checkout_Attempt::belongs_to_store($order);

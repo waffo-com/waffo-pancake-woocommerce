@@ -111,7 +111,7 @@ class Waffo_Api_Client
     {
         $result = $this->post('/v1/graphql', [
             'query' => 'query SubscriptionPeriod($id: String!) { subscriptionOrder(id: $id) {'
-                . ' id storeId orderMerchantExternalId status testMode currentPeriodNumber currentPeriodEnd } }',
+                . ' id storeId orderMerchantExternalId status testMode currentPeriodNumber currentPeriodEnd cancelEffectiveMode } }',
             'variables' => ['id' => $id],
         ]);
         $order = $result['data']['subscriptionOrder'] ?? [];
@@ -175,6 +175,21 @@ class Waffo_Api_Client
             throw new Waffo_Api_Exception('Refund does not match the original payment.');
         }
         return $ticket['status'] ?? '';
+    }
+
+    public function completed_refund(string $id, string $mode): array
+    {
+        $result = $this->post('/v1/graphql', [
+            'query' => 'query CompletedRefund($id:String!) { refund(id:$id) {
+                id status paymentId orderMerchantExternalId refundTicketMerchantExternalId pspAmountDetails { amount currency }
+            } }',
+            'variables' => ['id'=>$id],
+        ], null, $mode);
+        $refund = $result['data']['refund'] ?? [];
+        if (!empty($result['errors']) || ($refund['id'] ?? '') !== $id || ($refund['status'] ?? '') !== 'succeeded') {
+            throw new Waffo_Api_Exception('Pancake has not confirmed this refund yet.');
+        }
+        return $refund;
     }
 
     public function create_refund_ticket(string $payment_id, string $amount, string $currency, string $reason, ?string $merchant_ref = null, ?string $mode = null): array

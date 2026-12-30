@@ -1,6 +1,8 @@
 <?php
 namespace WaffoPancake\Webhook;
 
+use WaffoPancake\Waffo_Settings as Settings;
+
 final class Webhook_Setup_Notice
 {
     public static function show(): void
@@ -10,26 +12,38 @@ final class Webhook_Setup_Notice
         ], true)) {
             return;
         }
-        $status = Webhook_Setup::status();
+        $status = self::status();
         if (in_array($status, ['', 'pending', 'ready'], true)) {
             return;
         }
-        $link = admin_url('admin.php?page=wc-settings&tab=checkout&section=waffo_pancake');
+        $link = Settings::settings_url();
         echo '<div class="notice notice-warning"><p><strong>Waffo Pancake</strong> '
             . esc_html(self::message($status)) . ' <a href="' . esc_url($link) . '">'
-            . esc_html__('Review webhook settings', 'waffo-pancake-for-woocommerce') . '</a></p></div>';
+            . esc_html__('Review payment settings', 'waffo-pancake-for-woocommerce') . '</a></p></div>';
+    }
+
+    private static function status(): string
+    {
+        if (Settings::get('enabled') === 'yes') {
+            if (!Settings::environment_matches()) {
+                return 'site_mode';
+            }
+            if (!Settings::credentials_ready()) {
+                return 'incomplete';
+            }
+        }
+        return Webhook_Setup::status();
     }
 
     public static function description(): string
     {
-        $status = Webhook_Setup::status();
-        $native = \WaffoPancake\Waffo_Settings::get('native') === 'yes';
-        $text = $native || \WaffoPancake\Waffo_Settings::get('auto_webhook', 'yes') === 'yes'
+        $status = self::status();
+        if (in_array($status, ['site_mode', 'incomplete'], true)) {
+            return esc_html(self::message($status));
+        }
+        $text = Settings::get('native') === 'yes' || Settings::get('auto_webhook', 'yes') === 'yes'
             ? self::message($status)
             : __('Automatic setup is off. Existing webhooks are unchanged.', 'waffo-pancake-for-woocommerce');
-        if ($native && !\WaffoPancake\Native\Offer::environment_matches()) {
-            $text .= ' ' . __('Built-in subscriptions are unavailable. Use Test on a local, development or staging WordPress site, and Production on a production site.', 'waffo-pancake-for-woocommerce');
-        }
         if ($status !== 'ready') {
             $text .= ' ' . __('For manual setup, use Waffo Dashboard → Settings → Webhooks. Select HTTP and the matching Test or Production environment. Save gateway settings to retry.', 'waffo-pancake-for-woocommerce');
         }
@@ -40,6 +54,8 @@ final class Webhook_Setup_Notice
     private static function message(string $status): string
     {
         return match ($status) {
+            'site_mode' => __('Checkout is hidden. Use Test on an isolated site with WP_ENVIRONMENT_TYPE set to local, development or staging. Use Production and live credentials only on a production site.', 'waffo-pancake-for-woocommerce'),
+            'incomplete' => __('Checkout is hidden. Enter your Merchant ID, complete RSA private key and Store ID, then save.', 'waffo-pancake-for-woocommerce'),
             '' => __('Enable the gateway and save your credentials to start automatic setup.', 'waffo-pancake-for-woocommerce'),
             'pending' => __('Webhook check queued. Refresh after the next WP-Cron run.', 'waffo-pancake-for-woocommerce'),
             'ready' => __('Required webhook events confirmed. Check delivery with a test payment.', 'waffo-pancake-for-woocommerce'),

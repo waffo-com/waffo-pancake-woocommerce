@@ -49,7 +49,7 @@ class Waffo_Pancake_Blocks extends AbstractPaymentMethodType
 
     public function is_active(): bool
     {
-        return ($this->settings['enabled'] ?? 'no') === 'yes';
+        return \WaffoPancake\Waffo_Settings::checkout_available();
     }
 
     public function get_payment_method_script_handles(): array

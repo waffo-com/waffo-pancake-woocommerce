@@ -38,7 +38,29 @@ class Waffo_Settings
 
     public static function is_api_configured(): bool
     {
-        return self::get('merchant_id', '') !== '' && self::get('private_key', '') !== '';
+        return trim(self::get('merchant_id')) !== '' && trim(self::get('private_key')) !== '';
+    }
+
+    public static function environment_matches(): bool
+    {
+        $expected = wp_get_environment_type() === 'production' ? 'prod' : 'test';
+        return self::get('environment', 'test') === $expected;
+    }
+
+    public static function credentials_ready(): bool
+    {
+        return self::is_api_configured() && self::store_id() !== ''
+            && (new Waffo_Signer(self::get('private_key')))->is_valid();
+    }
+
+    public static function checkout_available(): bool
+    {
+        return self::get('enabled') === 'yes' && self::environment_matches() && self::credentials_ready();
+    }
+
+    public static function settings_url(): string
+    {
+        return admin_url('admin.php?page=wc-settings&tab=checkout&section=' . self::GATEWAY_ID);
     }
 
     /**

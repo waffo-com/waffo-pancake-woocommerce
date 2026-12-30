@@ -27,6 +27,12 @@ class Waffo_Signer
             . "-----END {$label}-----\n";
     }
 
+    public function is_valid(): bool
+    {
+        $key = openssl_pkey_get_private($this->private_key_pem);
+        return $key && (openssl_pkey_get_details($key)['type'] ?? null) === OPENSSL_KEYTYPE_RSA;
+    }
+
     public function sign(string $method, string $path, int $timestamp_ms, string $body): string
     {
         $path_without_query = strtok($path, '?');

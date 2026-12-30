@@ -70,11 +70,6 @@ final class Offer
             && $product->get_price() == $offer['price'] && $product->is_in_stock();
     }
 
-    public static function environment_matches(): bool
-    {
-        return (Settings::environment() === 'prod') === (wp_get_environment_type() === 'production');
-    }
-
     public static function scope(): string
     {
         return Site_Binding::scope();

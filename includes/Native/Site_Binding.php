@@ -32,7 +32,7 @@ final class Site_Binding
 
     public static function remember(): void
     {
-        if (!Settings::store_id() || !Offer::environment_matches() || get_option(self::key())) {
+        if (!Settings::store_id() || !Settings::environment_matches() || get_option(self::key())) {
             return;
         }
         $location = self::location();
@@ -65,7 +65,7 @@ final class Site_Binding
             'Pancake subscriptions paused on this copy. For a permanent move only, stop the previous site, check its webhook, then save the gateway settings and verify the new callback. Leave staging copies paused.',
             'waffo-pancake-for-woocommerce'
         ) . '</p>';
-        if (Webhook_Setup::verified() && Offer::environment_matches()) {
+        if (Webhook_Setup::verified() && Settings::environment_matches()) {
             echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="waffo_confirm_move">';
             wp_nonce_field('waffo_move_' . self::location());
             submit_button(__('I have stopped the old site. Restore subscriptions here.', 'waffo-pancake-for-woocommerce'), 'secondary');
@@ -88,7 +88,7 @@ final class Site_Binding
 
     public static function restore(): void
     {
-        if (!current_user_can('manage_woocommerce') || !self::moved() || !Offer::environment_matches()
+        if (!current_user_can('manage_woocommerce') || !self::moved() || !Settings::environment_matches()
             || !Webhook_Setup::verified()) {
             throw new \RuntimeException('Move not verified.');
         }

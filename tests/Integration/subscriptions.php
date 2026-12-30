@@ -25,7 +25,8 @@ $requests = [];
 $period_end = gmdate('Y-m-d', strtotime('+1 month')) . 'T06:17:05.000Z';
 $period_number = 1;
 $remote_status = 'active';
-add_filter('pre_http_request', static function ($pre, $args, $url) use (&$requests, &$period_end, &$period_number, &$id, &$remote_status) {
+$cancel_mode = null;
+add_filter('pre_http_request', static function ($pre, $args, $url) use (&$requests, &$period_end, &$period_number, &$id, &$remote_status, &$cancel_mode) {
     if (!str_starts_with($url, Waffo_Settings::API_BASE_URL)) {
         return new WP_Error('unexpected_request', 'No network in the integration test');
     }
@@ -37,7 +38,7 @@ add_filter('pre_http_request', static function ($pre, $args, $url) use (&$reques
             ? ['subscriptionOrder' => [
                 'id' => $body['variables']['id'], 'storeId' => 'STO_demo', 'testMode' => true,
                 'orderMerchantExternalId' => (string) $id, 'currentPeriodNumber' => $period_number,
-                'currentPeriodEnd' => $period_end, 'status' => $remote_status,
+                'currentPeriodEnd' => $period_end, 'status' => $remote_status, 'cancelEffectiveMode' => $cancel_mode,
             ]]
             : ['store'=>['id'=>'STO_demo'], 'product' => ['id' => 'PROD_demo', 'storeId' => 'STO_demo', 'status' => 'active', 'billingPeriod' => 'monthly']],
         '/v1/actions/checkout/create-session' => ['sessionId' => 'cs_' . wp_generate_uuid4(), 'checkoutUrl' => 'https://example.test/pay'],
@@ -199,7 +200,17 @@ $sync->apply_webhook_event(['eventType' => 'refund.failed', 'data' => [
 ]]);
 $check(wc_get_order($renewal->get_id())->is_paid() && wcs_get_subscription($sid)->has_status('pending-cancel')
     && $scheduled_end() === strtotime($period_end), 'Failed renewal refund keeps original access and cancellation');
+$cancel_mode = 'period_end';
+$remote_status = 'canceled';
 $send('canceled', 2, $now + 7);
+$send('canceled', 2, $now + 7);
+$check(wcs_get_subscription($sid)->has_status('pending-cancel') && wcs_get_subscription($sid)->is_download_permitted()
+    && $scheduled_end() === strtotime($period_end), 'Early final cancellation retains prepaid renewal access and original cutoff');
+$cancel_mode = 'now';
+$send('canceled', 2, $now + 8);
+$check(!wcs_get_subscription($sid)->is_download_permitted(), 'Immediate cancellation closes access even before the scheduled cutoff');
+$remote_status = 'active';
+$cancel_mode = null;
 $send('activated', 1, $now, ['currentPeriodEnd' => gmdate('Y-m-d', strtotime('+1 month'))]);
 $check(wcs_get_subscription($sid)->has_status('cancelled') && count($requests[$cancel_path]) === 1, 'Terminal cancellation stays final');
 

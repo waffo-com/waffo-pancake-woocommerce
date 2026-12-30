@@ -139,6 +139,11 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
             . wp_kses_post(\WaffoPancake\Webhook\Webhook_Setup_Notice::description()) . '</p>';
     }
 
+    public function is_available(): bool
+    {
+        return parent::is_available() && Waffo_Settings::checkout_available();
+    }
+
     public function get_description(): string
     {
         $message = is_checkout() && !is_checkout_pay_page() ? Checkout_Product::cart_message() : '';
@@ -188,6 +193,10 @@ class WC_Gateway_Waffo_Pancake extends \WC_Payment_Gateway
 
     private function start_checkout(int $order_id): array
     {
+        if (!Waffo_Settings::checkout_available()) {
+            wc_add_notice(__('Waffo Pancake is unavailable. Please choose another payment method or contact the store.', 'waffo-pancake-for-woocommerce'), 'error');
+            return ['result' => 'failure'];
+        }
         $order = wc_get_order($order_id);
         if (!$order || !$order->has_status(['pending', 'failed']) || $order->get_date_paid()
             || $order->get_payment_method() !== $this->id || $order->get_meta(Checkout_Attempt::SESSION)) {

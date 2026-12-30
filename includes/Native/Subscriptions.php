@@ -28,7 +28,7 @@ final class Subscriptions
 
     public static function batch(): void
     {
-        if (Site_Binding::moved() || !Offer::environment_matches()) {
+        if (Site_Binding::moved() || !Settings::environment_matches()) {
             return;
         }
         $before = (int) get_option('waffo_native_cursor', 0);

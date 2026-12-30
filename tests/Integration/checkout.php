@@ -208,6 +208,53 @@ foreach (['9.95', '4.00'] as $amount) {
     $check((int) $grant->get_download_count() === 1 && (int) $grant->get_downloads_remaining() === 2
         && $grant->get_access_expires()->getTimestamp() === $expiry, 'No reset to download usage or expiry');
 }
+$id = $create([$product]);
+$order = wc_get_order($id);
+$order->set_billing_email('outside@example.test');
+$order->save();
+$gateway->process_payment($id);
+$sync->mark_paid((string) $id, $payment($id), 'webhook');
+$permissions = static fn () => WC_Data_Store::load('customer-download')->get_downloads(['order_id'=>$id]);
+$check(count($permissions()) === 1, 'Dashboard refund fixture has download access');
+$event = ['eventType'=>'refund.succeeded', 'eventId'=>'REF_partial', 'data'=>[
+    'orderMerchantExternalId'=>(string)$id, 'paymentId'=>'PAY_'.$id, 'currency'=>'USD', 'refundedAmount'=>'2.95',
+]];
+$verified = ['paymentId'=>'PAY_'.$id, 'orderMerchantExternalId'=>(string)$id, 'status'=>'succeeded',
+    'pspAmountDetails'=>['currency'=>'USD', 'amount'=>'2.95']];
+$lookup = static function ($response, $args) use (&$verified) {
+    $body = json_decode($args['body'], true);
+    if (str_contains($body['query'] ?? '', 'query CompletedRefund')) {
+        $response['body'] = wp_json_encode(['data'=>['refund'=>['id'=>$body['variables']['id']] + $verified]]);
+    }
+    return $response;
+};
+add_filter('pre_http_request', $lookup, 20, 2);
+$before = count($requests['/v1/actions/refund-ticket/create-ticket']);
+foreach (['paymentId'=>'PAY_other', 'orderMerchantExternalId'=>'0', 'pspAmountDetails'=>['currency'=>'EUR','amount'=>'2.95']] as $key=>$bad) {
+    $old = $verified[$key];
+    $verified[$key] = $bad;
+    try {
+        $sync->apply_webhook_event($event);
+        throw new LogicException('Unverified refund accepted');
+    } catch (RuntimeException $e) {
+        $check(!wc_get_order($id)->get_refunds() && count($permissions()) === 1, 'External refund rejects wrong '.$key);
+    }
+    $verified[$key] = $old;
+}
+$sync->apply_webhook_event($event);
+$sync->apply_webhook_event($event);
+$check(count(wc_get_order($id)->get_refunds()) === 1 && wc_get_order($id)->get_total_refunded()==2.95
+    && count($permissions()) === 1, 'Partial external refund without ticket reference preserves access once');
+$event['eventId'] = 'REF_final';
+$event['data']['refundTicketMerchantExternalId'] = 'outside';
+$event['data']['refundedAmount'] = $verified['pspAmountDetails']['amount'] = '7.00';
+$verified['refundTicketMerchantExternalId'] = 'outside';
+$sync->apply_webhook_event($event);
+$sync->apply_webhook_event($event);
+$check(wc_get_order($id)->has_status('refunded') && count(wc_get_order($id)->get_refunds()) === 2
+    && !$permissions(), 'Cumulative full external refund revokes access once');
+$check(count($requests['/v1/actions/refund-ticket/create-ticket']) === $before, 'Import does not request another refund');
+remove_filter('pre_http_request', $lookup, 20);
 wp_delete_file($file);
 
 $ship = $make_product('PROD_demo');

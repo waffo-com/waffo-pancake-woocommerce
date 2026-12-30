@@ -148,7 +148,7 @@ final class Webhook_Setup
         if (!self::public_destination($url)) {
             return 'https';
         }
-        if ($mode === 'prod' && wp_get_environment_type() !== 'production') {
+        if (!Waffo_Settings::environment_matches()) {
             return 'environment';
         }
         $client = new Webhook_Client(Waffo_Settings::make_api_client(), Waffo_Settings::store_id(), $mode);

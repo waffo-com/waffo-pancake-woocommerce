@@ -4,7 +4,7 @@ Tags: payments, checkout, merchant of record, digital products, payment gateway
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.1.13
+Stable tag: 0.1.14
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -69,13 +69,13 @@ This plugin connects to the Waffo Pancake service, operated by Waffo, to create 
 
 1. Install and activate WooCommerce.
 2. Go to Plugins → Add New Plugin, search for "Waffo Pancake", click Install Now and then Activate.
-3. Go to WooCommerce → Settings → Payments → Waffo Pancake and fill in:
-   * Environment: Test or Production. It must match the environment your API key was created in.
+3. Click Settings next to Waffo Pancake under Installed Plugins, or open WooCommerce → Settings → Payments → Waffo Pancake. Fill in:
+   * Environment: choose Test on an isolated site with `WP_ENVIRONMENT_TYPE` set to local, development or staging. Use Production on your production site. Use the matching API key.
    * Merchant ID and Private Key: from Waffo Dashboard → API & Development.
    * Store ID (STO_xxx): from your Waffo store settings.
 4. Enable the gateway, leave Automatic webhooks selected and save. Use your public HTTPS site and an owner or admin API key. WP-Cron runs the setup in the background. Refresh the payment settings to check the result under Webhook setup.
 5. For one-time products and products managed by WooCommerce Subscriptions, enter the Waffo Product ID (PROD_xxx) in the General tab. For built-in subscriptions, follow the steps below.
-6. Place a test order and verify the payment in WooCommerce before switching to Production.
+6. Place a test order on the test site and verify the payment in WooCommerce. If checkout is hidden, check the site environment, Merchant ID, Store ID and private key. See the [WooCommerce setup guide](https://docs.waffo.ai/integrate/woocommerce).
 
 **Existing stores and manual setup**
 
@@ -119,6 +119,8 @@ For a cancellation at the end of the current period, WooCommerce uses the exact 
 
 = How do refunds work? =
 
+If you refund a payment in the Pancake Dashboard, the plugin checks the successful notification against Pancake and records the refund in WooCommerce. Full refunds remove download access. Do not refund the same payment again in WooCommerce.
+
 For built-in subscriptions, a confirmed full refund of the current period removes access. Refunding a payment leaves automatic renewal active. Cancel the subscription separately to stop future billing.
 
 When you click Refund on an order, the plugin submits a refund request to Waffo and WooCommerce records the refund right away. Waffo processes the request asynchronously. If Waffo reports the refund as failed, the plugin removes that refund record from the order, restores the order status and adds an order note. Download permissions removed by that refund are restored with the original usage and expiry. Check the final result in the Waffo Dashboard before requesting another refund.
@@ -132,6 +134,11 @@ Before paying, the buyer can use Back to Merchant on the payment page or the bro
 Make sure the webhook is registered in the Waffo Dashboard with the correct URL and that the Environment setting matches your API key. The Store ID must match the store in the notification. Check order notes for a late charge or a mismatch in the total, currency or checkout reference. The background reconciliation job also checks unpaid one-time orders every 15 minutes. Enable Debug Log in the plugin settings and look at WooCommerce → Status → Logs (source `waffo_pancake`).
 
 == Changelog ==
+
+= 0.1.14 =
+* Record verified Dashboard refunds in WooCommerce without sending a second refund request.
+* Keep prepaid WooCommerce Subscriptions access until the verified cutoff on scheduled cancellations.
+* Hide checkout for incomplete credentials or mismatched site environments. Add a Settings shortcut in Installed Plugins.
 
 = 0.1.13 =
 * Accept the new Waffo test checkout address `checkout-sandbox.waffo.ai` for built-in subscriptions.
@@ -201,6 +208,9 @@ Make sure the webhook is registered in the Waffo Dashboard with the correct URL 
 * First beta release: one-time payments through Waffo hosted checkout, signed webhooks, background reconciliation and refund requests.
 
 == Upgrade Notice ==
+
+= 0.1.14 =
+Test mode requires a local, development or staging site. Verify your site environment and credentials before upgrading. Includes refund and subscription fixes.
 
 = 0.1.13 =
 Required to test built-in subscriptions after Waffo moves test checkout to checkout-sandbox.waffo.ai. No settings changes are required.
