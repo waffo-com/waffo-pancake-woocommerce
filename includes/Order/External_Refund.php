@@ -79,7 +79,7 @@ final class External_Refund
 
     private static function close_downloads(\WC_Order $order): void
     {
-        if ($order->get_remaining_refund_amount() > 0) {
+        if (!Refund_Entitlements::fully_refunded($order)) {
             return;
         }
         $store = \WC_Data_Store::load('customer-download');

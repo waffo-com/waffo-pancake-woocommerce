@@ -194,14 +194,17 @@ $send('canceling', 2, $now + 6, ['currentPeriodEnd' => $next]);
 $check(wcs_get_subscription($sid)->get_time('end') === strtotime($period_end) && $scheduled_end() === strtotime($period_end), 'Canceling event repairs an existing midnight task');
 $refund = wc_create_refund(['order_id' => $renewal->get_id(), 'amount' => '16.00', 'refund_payment' => true]);
 $check(!is_wp_error($refund) && $scheduled_end() === strtotime($period_end), 'Refund pending preserves the paid-through task');
+$cancel_mode = 'period_end';
+$remote_status = 'canceled';
+$send('canceled', 2, $now + 7);
+$check(wcs_get_subscription($sid)->has_status('pending-cancel') && wcs_get_subscription($sid)->is_download_permitted()
+    && $scheduled_end() === strtotime($period_end), 'Early cancellation while the full refund is pending preserves prepaid access');
 $sync->apply_webhook_event(['eventType' => 'refund.failed', 'data' => [
     'orderMerchantExternalId' => (string) $id, 'paymentId' => 'PAY_2', 'periodNumber' => 2,
     'refundTicketMerchantExternalId' => $refund->get_meta(Waffo_Order_Sync::META_REFUND_REF),
 ]]);
 $check(wc_get_order($renewal->get_id())->is_paid() && wcs_get_subscription($sid)->has_status('pending-cancel')
     && $scheduled_end() === strtotime($period_end), 'Failed renewal refund keeps original access and cancellation');
-$cancel_mode = 'period_end';
-$remote_status = 'canceled';
 $send('canceled', 2, $now + 7);
 $send('canceled', 2, $now + 7);
 $check(wcs_get_subscription($sid)->has_status('pending-cancel') && wcs_get_subscription($sid)->is_download_permitted()

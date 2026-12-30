@@ -106,6 +106,13 @@ final class Refund_Entitlements
         return in_array($refund->get_meta(self::STATE), ['pending','creating'], true);
     }
 
+    /** WooCommerce subtracts submitted refunds before Pancake has confirmed them. */
+    public static function fully_refunded(\WC_Order $order): bool
+    {
+        return $order->get_remaining_refund_amount() <= 0
+            && !array_filter($order->get_refunds(), [self::class, 'pending']);
+    }
+
     public static function confirm(object $order, object $refund): void
     {
         if ($refund->get_meta(self::STATE) !== 'pending') {

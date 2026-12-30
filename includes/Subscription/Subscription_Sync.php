@@ -6,6 +6,7 @@ use WaffoPancake\Order\Checkout_Attempt;
 use WaffoPancake\Order\Order_Lock;
 use WaffoPancake\Order\Order_Status_Mapper;
 use WaffoPancake\Order\Payment_Confirmation;
+use WaffoPancake\Order\Refund_Entitlements;
 use WaffoPancake\Order\Waffo_Order_Sync;
 use WaffoPancake\Waffo_Settings;
 
@@ -117,10 +118,13 @@ final class Subscription_Sync
             return null;
         }
         $period = (int) ($remote['currentPeriodNumber'] ?? 0);
+        if ($period < 1) {
+            throw new \RuntimeException('Unable to verify the paid subscription period.');
+        }
         $order = $period === 1 ? $parent : wc_get_order((int) $parent->get_meta(self::PERIOD_ORDER . $period));
         if (!$order || !$order->get_date_paid() || $order->get_payment_method() !== Waffo_Settings::GATEWAY_ID
             || !$order->get_transaction_id() || $order->get_transaction_id() !== $order->get_meta(Waffo_Order_Sync::META_PAYMENT_ID)
-            || $order->get_remaining_refund_amount() <= 0) {
+            || Refund_Entitlements::fully_refunded($order)) {
             return null;
         }
         $end = \WaffoPancake\Api\Waffo_Api_Client::period_end($remote['currentPeriodEnd'] ?? null);
